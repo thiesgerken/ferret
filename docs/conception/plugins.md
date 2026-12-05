@@ -329,7 +329,8 @@ In rough order of value per effort:
    indexing. See the maintained [files guide](../plugins/files.md). Kubernetes supplies read-only
    mounts directly to workers; no Syncthing service or blanket Obsidian exclusion is required.
 2. **Outlook** (work), as its own plugin: Microsoft Graph rather than [IMAP](#imap).
-3. **Chats** (WhatsApp and Signal exports), see [Chats](#chats).
+3. **Chats** (WhatsApp and Signal exports), see [Chats](#chats). Bridged chats come from a Matrix
+   homeserver, see [matrix.md](matrix.md).
 4. **Saved articles** (Karakeep or Wallabag). Only what I read or saved, no news firehose.
 
 ### Chats
