@@ -10,11 +10,11 @@ version mismatch.
 
 ## Authenticate in a shell
 
-Login requires username/password and returns 204 plus a Secure HttpOnly session cookie. For a local plain-HTTP smoke, explicitly forward the cookie as the seed script does. Keep temporary header/key files private and remove them afterward:
+Login requires username/password and returns 204 plus a Secure HttpOnly session cookie. With curl, forward the cookie explicitly as the seed script does (its jar drops `Secure` cookies over plain HTTP, e.g. against the dev stack). Keep temporary header/key files private and remove them afterward:
 
 ```sh
-export FERRET_URL=http://127.0.0.1:3380
-export FERRET_PASSWORD=ferret-development
+export FERRET_URL=https://ferret.example.com
+export FERRET_PASSWORD='replace with your password'
 umask 077
 headers=$(mktemp)
 curl --fail-with-body -sS -D "$headers" -o /dev/null \
