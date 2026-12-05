@@ -404,7 +404,7 @@ pub async fn reconcile<A: ChatOrigin>(
     match reconcile_from(run, origin, settings, previous, cursor_version, stats).await {
         Err(error) if error.is::<Expired>() => {
             run.log.line(
-                "Journal replay range expired; restarting authoritative local-archive reconciliation (lost replay range)",
+                "Journal replay range expired; restarting full reconciliation (lost replay range)",
             );
             reconcile_from(run, origin, settings, None, cursor_version, stats).await
         }
