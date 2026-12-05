@@ -106,8 +106,8 @@ impl ChatOrigin for ArchiveClient {
         let archive = self.archive().await?;
         Ok(Journal {
             high: archive.high,
-            collector: format!(
-                "collector status {}, last successful collector sync {:?}",
+            status: format!(
+                "Local archive only; collector status {}, last successful collector sync {:?}",
                 archive.collector_status, archive.last_sync_at
             ),
         })
@@ -260,7 +260,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
     )?;
     let settings = Settings {
         url,
-        expected_store_id: config.expected_store_id,
+        identity: config.expected_store_id,
         allow_chats: config.allow_chats,
         block_chats: config.block_chats,
     };
@@ -268,7 +268,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         http: chat::http_client()?,
         url: settings.url.clone(),
         token: config.token,
-        expected_store_id: settings.expected_store_id.clone(),
+        expected_store_id: settings.identity.clone(),
         requests: AtomicUsize::new(0),
     };
     let previous = if run.state == json!({}) {
@@ -296,7 +296,10 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         &mut stats,
     )
     .await?;
-    Ok(Outcome { state, stats })
+    Ok(Outcome {
+        state: serde_json::to_value(state)?,
+        stats,
+    })
 }
 
 fn shared_chat(chat: &Chat) -> chat::Chat<'_> {
@@ -316,6 +319,7 @@ fn shared_message<'m>(chat: &chat::Chat, message: &'m Message) -> chat::Message<
             .filter(|text| !text.is_empty())
             .or(message.display_text.as_deref()),
         segment_meta: Map::from_iter([("first_message_rowid".to_owned(), json!(message.rowid))]),
+        url: None,
     }
 }
 

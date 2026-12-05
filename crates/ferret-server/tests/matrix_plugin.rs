@@ -1,0 +1,420 @@
+use crate::common;
+
+use std::time::Duration;
+
+use common::{TestServer, start_server};
+use ferret_api::{ContentType, Document};
+use ferret_plugins::{plugins::PluginOptions, worker::Worker};
+use reqwest::Method;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// The test homeserver's registration token (docker-compose.yml, nix/check-services.sh).
+const REGISTRATION_TOKEN: &str = "ferret-test";
+
+/// The test homeserver (see .cargo/config.toml). Every test registers accounts of its own, so
+/// tests share no rooms.
+struct Homeserver {
+    url: String,
+    http: reqwest::Client,
+}
+
+struct Account {
+    user_id: String,
+    token: String,
+}
+
+impl Homeserver {
+    fn new() -> Self {
+        Self {
+            url: std::env::var("FERRET_TEST_MATRIX").expect("FERRET_TEST_MATRIX is set"),
+            http: reqwest::Client::new(),
+        }
+    }
+
+    async fn register(&self, name: &str) -> Account {
+        let response: Value = self
+            .http
+            .post(format!("{}/_matrix/client/v3/register", self.url))
+            .json(&json!({
+                "username": format!("{name}-{}", Uuid::now_v7().simple()),
+                "password": "a test password",
+                "auth": {"type": "m.login.registration_token", "token": REGISTRATION_TOKEN},
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        Account {
+            user_id: response["user_id"].as_str().expect("registered").to_owned(),
+            token: response["access_token"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    async fn call(&self, account: &Account, method: Method, path: &str, body: Value) -> Value {
+        let response = self
+            .http
+            .request(method, format!("{}/_matrix/client/v3{path}", self.url))
+            .bearer_auth(&account.token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{path}: {response:?}");
+        response.json().await.unwrap()
+    }
+
+    /// A room `creator` makes with `body` (as `/createRoom` takes it) and the `members` join.
+    async fn room(&self, creator: &Account, members: &[&Account], mut body: Value) -> String {
+        let invites: Vec<_> = members.iter().map(|member| &member.user_id).collect();
+        body["invite"] = json!(invites);
+        let created = self.call(creator, Method::POST, "/createRoom", body).await;
+        let room = created["room_id"].as_str().unwrap().to_owned();
+        for member in members {
+            self.call(
+                member,
+                Method::POST,
+                &format!("/rooms/{room}/join"),
+                json!({}),
+            )
+            .await;
+        }
+        room
+    }
+
+    async fn send(&self, account: &Account, room: &str, text: &str) -> String {
+        let path = format!("/rooms/{room}/send/m.room.message/{}", Uuid::now_v7());
+        let body = json!({"msgtype": "m.text", "body": text});
+        let sent = self.call(account, Method::PUT, &path, body).await;
+        sent["event_id"].as_str().unwrap().to_owned()
+    }
+
+    async fn state(&self, account: &Account, room: &str, kind: &str, key: &str, content: Value) {
+        let path = format!("/rooms/{room}/state/{kind}/{key}");
+        self.call(account, Method::PUT, &path, content).await;
+    }
+
+    async fn leave(&self, account: &Account, room: &str) {
+        let path = format!("/rooms/{room}/leave");
+        self.call(account, Method::POST, &path, json!({})).await;
+    }
+
+    fn config(&self, account: &Account, expected: &str, allow: &[&str], block: &[&str]) -> Value {
+        json!({
+            "homeserver_url": self.url,
+            "access_token": account.token,
+            "expected_user_id": expected,
+            "allow_chats": allow,
+            "block_chats": block,
+        })
+    }
+}
+
+/// `m.bridge` as mautrix bridges set it on a portal.
+fn bridge(protocol: &str, bot: &Account) -> Value {
+    json!({
+        "bridgebot": bot.user_id,
+        "protocol": {"id": protocol, "displayname": protocol},
+        "channel": {"id": "a-chat"},
+    })
+}
+
+async fn setup(server: &TestServer, config: Value) -> (Worker, Uuid, String) {
+    let worker = Worker {
+        internal: server.internal(),
+        public_url: server.public_url(),
+        name: "matrix-test-worker".into(),
+        options: PluginOptions::default(),
+    };
+    let worker_id = worker.register().await;
+    let cookie = server.sign_in().await;
+    let created = server.graphql(&cookie, "mutation ($input: NewConnection!) { createConnection(input: $input) { id } }", json!({"input": {"name":"Matrix", "icon":"message-circle", "plugin":"matrix", "source":"chat/matrix", "config":config.to_string(), "schedule":"0 * * * *"}})).await;
+    assert!(created["errors"].is_null(), "{created}");
+    (
+        worker,
+        worker_id,
+        created["data"]["createConnection"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    )
+}
+
+async fn due(server: &TestServer, id: &str) {
+    let cookie = server.sign_in().await;
+    let response = server
+        .graphql(
+            &cookie,
+            "mutation ($id: ID!) { runConnectionNow(id: $id) }",
+            json!({"id":id}),
+        )
+        .await;
+    assert!(response["errors"].is_null(), "{response}");
+}
+
+async fn update(server: &TestServer, id: &str, config: Value) {
+    let cookie = server.sign_in().await;
+    let response = server.graphql(&cookie, "mutation ($id: ID!, $input: ConnectionUpdate!) { updateConnection(id: $id, input: $input) { id } }", json!({"id":id, "input": {"name":"Matrix", "icon":"message-circle", "config":config.to_string(), "schedule":"0 * * * *", "enabled":true}})).await;
+    assert!(response["errors"].is_null(), "{response}");
+    due(server, id).await;
+}
+
+async fn execute(
+    worker: &Worker,
+    worker_id: Uuid,
+    pool: &PgPool,
+) -> (String, Option<String>, Value, String) {
+    assert!(worker.work_once(worker_id, Duration::ZERO).await.unwrap());
+    sqlx::query_as("select status,error,jsonb_build_object('put',put,'unchanged',unchanged,'deleted',deleted),log from plugin_runs order by started_at desc limit 1").fetch_one(pool).await.unwrap()
+}
+
+async fn documents(server: &TestServer, pool: &PgPool) -> Vec<Document> {
+    let ids: Vec<Uuid> = sqlx::query_scalar("select id from documents")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    let api = server.admin_api().await;
+    let mut docs = Vec::new();
+    for id in ids {
+        docs.push(api.document(id).await.unwrap());
+    }
+    docs
+}
+
+fn in_room<'a>(docs: &'a [Document], room: &str) -> Vec<&'a Document> {
+    docs.iter()
+        .filter(|doc| doc.thread.as_deref() == Some(room))
+        .collect()
+}
+
+async fn committed_syncs(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("select count(*) from syncs where committed_at is not null")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn joined_rooms_become_segments_by_network_until_the_account_leaves(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let alice = homeserver.register("alice").await;
+    let bot = homeserver.register("whatsappbot").await;
+    let ghost = homeserver.register("whatsapp").await;
+    let ghost2 = homeserver.register("whatsapp").await;
+
+    // A native direct chat without a name: titled after Alice.
+    let native = homeserver
+        .room(
+            &me,
+            &[&alice],
+            json!({"preset": "private_chat", "is_direct": true}),
+        )
+        .await;
+    let first = homeserver.send(&alice, &native, "Hello from Alice").await;
+    homeserver.send(&me, &native, "Hello back").await;
+    // A bridged group: the bridge bot and two ghosts, one with a name only in this room.
+    let group = homeserver
+        .room(&me, &[&bot, &ghost, &ghost2], json!({"name": "Climbing"}))
+        .await;
+    homeserver
+        .state(
+            &me,
+            &group,
+            "m.bridge",
+            "whatsapp",
+            bridge("whatsapp", &bot),
+        )
+        .await;
+    let member = json!({"membership": "join", "displayname": "Ghost Bob"});
+    homeserver
+        .state(&ghost, &group, "m.room.member", &ghost.user_id, member)
+        .await;
+    homeserver.send(&ghost, &group, "Bridged message").await;
+    // A bridged direct chat: the bridge bot doesn't count as a member.
+    let bridged_direct = homeserver.room(&me, &[&bot, &ghost2], json!({})).await;
+    homeserver
+        .state(
+            &me,
+            &bridged_direct,
+            "m.bridge",
+            "whatsapp",
+            bridge("whatsapp", &bot),
+        )
+        .await;
+    homeserver
+        .send(&ghost2, &bridged_direct, "Direct over the bridge")
+        .await;
+    // An unnamed group, no longer a portal since its bridge state was cleared: native, titled
+    // with its room ID.
+    let unnamed = homeserver.room(&me, &[&alice, &ghost], json!({})).await;
+    homeserver
+        .state(
+            &me,
+            &unnamed,
+            "m.bridge",
+            "whatsapp",
+            bridge("whatsapp", &bot),
+        )
+        .await;
+    homeserver
+        .state(&me, &unnamed, "m.bridge", "whatsapp", json!({}))
+        .await;
+    homeserver.send(&alice, &unnamed, "Unnamed group").await;
+    let encryption = json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+    let encrypted = homeserver
+        .room(
+            &me,
+            &[&alice],
+            json!({"name": "Secret", "initial_state": [encryption]}),
+        )
+        .await;
+    homeserver
+        .send(&alice, &encrypted, "Encryptedsentinel")
+        .await;
+    let space = json!({"name": "A space", "creation_content": {"type": "m.space"}});
+    homeserver.room(&me, &[], space).await;
+
+    let server = start_server(pool.clone()).await;
+    let config = homeserver.config(&me, &me.user_id, &[], &[]);
+    let (worker, wid, id) = setup(&server, config).await;
+    let (status, error, _, log) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert!(
+        log.contains("6 rooms, 1 encrypted rooms skipped, 4 rooms rebuilt"),
+        "{log}"
+    );
+    let docs = documents(&server, &pool).await;
+    assert_eq!(docs.len(), 4);
+    assert!(
+        docs.iter()
+            .all(|doc| doc.content_type == ContentType::Markdown)
+    );
+    assert!(
+        docs.iter()
+            .all(|doc| !doc.text.contains("Encryptedsentinel"))
+    );
+
+    let native = in_room(&docs, &native);
+    assert_eq!(native[0].source, "chat/matrix/native");
+    let alice_name = alice.user_id[1..].split(':').next().unwrap();
+    assert_eq!(native[0].title.as_deref(), Some(alice_name));
+    assert_eq!(native[0].authors, [alice_name, "Me"]);
+    assert_eq!(native[0].meta["chat_kind"], "direct");
+    assert_eq!(native[0].meta["network"], "native");
+    let expected_url = format!(
+        "https://matrix.to/#/{}/{first}",
+        native[0].thread.as_deref().unwrap().replace(':', "%3A")
+    );
+    assert_eq!(native[0].url.as_deref(), Some(expected_url.as_str()));
+
+    let group = in_room(&docs, &group);
+    assert_eq!(group[0].source, "chat/matrix/whatsapp");
+    assert_eq!(group[0].title.as_deref(), Some("Climbing"));
+    assert_eq!(group[0].authors, ["Ghost Bob"]);
+    assert_eq!(group[0].meta["chat_kind"], "group");
+    assert_eq!(group[0].meta["network"], "whatsapp");
+
+    let bridged_direct_docs = in_room(&docs, &bridged_direct);
+    assert_eq!(bridged_direct_docs[0].source, "chat/matrix/whatsapp");
+    assert_eq!(bridged_direct_docs[0].meta["chat_kind"], "direct");
+    let ghost2_name = ghost2.user_id[1..].split(':').next().unwrap();
+    assert_eq!(bridged_direct_docs[0].title.as_deref(), Some(ghost2_name));
+
+    let unnamed_docs = in_room(&docs, &unnamed);
+    assert_eq!(unnamed_docs[0].title.as_deref(), Some(unnamed.as_str()));
+    assert_eq!(unnamed_docs[0].source, "chat/matrix/native");
+
+    // Every run is a full one: nothing changed, nothing is put again.
+    due(&server, &id).await;
+    let (status, error, stats, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert_eq!(
+        (stats["put"].as_i64(), stats["unchanged"].as_i64()),
+        (Some(0), Some(4))
+    );
+
+    homeserver.leave(&me, &bridged_direct).await;
+    due(&server, &id).await;
+    let (status, error, stats, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert_eq!(stats["deleted"], 1, "{stats}");
+    let docs = documents(&server, &pool).await;
+    assert!(in_room(&docs, &bridged_direct).is_empty());
+    assert_eq!(docs.len(), 3);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_token_of_another_account_fails_before_any_write_or_sweep(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let other = homeserver.register("other").await;
+    let room = homeserver.room(&me, &[], json!({"name": "Notes"})).await;
+    homeserver.send(&me, &room, "A note").await;
+    let server = start_server(pool.clone()).await;
+
+    let config = homeserver.config(&other, &me.user_id, &[], &[]);
+    let (worker, wid, id) = setup(&server, config).await;
+    let (status, error, _, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "failed");
+    assert!(error.unwrap().contains("expected_user_id"));
+    let syncs: i64 = sqlx::query_scalar("select count(*) from syncs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(syncs, 0, "a mismatch fails before starting any sync");
+
+    update(&server, &id, homeserver.config(&me, &me.user_id, &[], &[])).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+    let committed = committed_syncs(&pool).await;
+    // The other account has joined no room: a sweep with its token would empty the source.
+    update(
+        &server,
+        &id,
+        homeserver.config(&other, &me.user_id, &[], &[]),
+    )
+    .await;
+    let (status, error, _, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "failed");
+    assert!(error.unwrap().contains("expected_user_id"));
+    assert_eq!(committed_syncs(&pool).await, committed);
+    assert_eq!(documents(&server, &pool).await.len(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn filters_select_rooms_and_unknown_room_ids_fail_closed(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let rooms = [
+        homeserver.room(&me, &[], json!({"name": "One"})).await,
+        homeserver.room(&me, &[], json!({"name": "Two"})).await,
+        homeserver.room(&me, &[], json!({"name": "Three"})).await,
+    ];
+    for room in &rooms {
+        homeserver.send(&me, room, "A message").await;
+    }
+    let server = start_server(pool.clone()).await;
+
+    let config = homeserver.config(&me, &me.user_id, &[&rooms[0], &rooms[1]], &[&rooms[1]]);
+    let (worker, wid, id) = setup(&server, config).await;
+    let (status, error, _, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    let docs = documents(&server, &pool).await;
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].thread.as_deref(), Some(rooms[0].as_str()));
+
+    let unknown = "!not-joined:example.org";
+    update(
+        &server,
+        &id,
+        homeserver.config(&me, &me.user_id, &[], &[unknown]),
+    )
+    .await;
+    let (status, error, _, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "failed");
+    assert!(error.unwrap().contains("missing chat ID"));
+    assert_eq!(documents(&server, &pool).await.len(), 1);
+}
