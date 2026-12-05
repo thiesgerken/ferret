@@ -4,32 +4,98 @@
 //! just be missing.
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::plugins::PluginError;
 
-/// The archive format this plugin reads. A new one may move or rename what it relies on.
-const SCHEMA_VERSION: u64 = 1;
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct Archive {
     pub session: SessionInfo,
     /// The session's events in order. An event's index is its `seq`.
     pub history: Vec<Event>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct SessionInfo {
     pub session_id: String,
-    /// How the session is reached, e.g. `cli` or `job`.
-    pub channel_type: String,
+    pub origin: SessionOrigin,
     /// `None` for a session carapace never titled.
     pub title: Option<String>,
     pub created_at: DateTime<Utc>,
     /// Set for a session carapace copied from another one. Archives of other sessions, and those
     /// written before carapace recorded it, lack it.
     pub forked_from: Option<Fork>,
+}
+
+/// Who started a session, in carapace's words: not the origin a document comes from.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOrigin {
+    User,
+    Job,
+}
+
+/// An archive as one schema version writes it. The versions differ in how `session` names the
+/// session's origin, which `Origin` reads.
+#[derive(Deserialize)]
+struct Versioned<Origin> {
+    session: VersionedSession<Origin>,
+    history: Vec<Event>,
+}
+
+#[derive(Deserialize)]
+struct VersionedSession<Origin> {
+    session_id: String,
+    #[serde(flatten)]
+    origin: Origin,
+    title: Option<String>,
+    created_at: DateTime<Utc>,
+    forked_from: Option<Fork>,
+}
+
+/// Schema version 1: the channel a session is reached on, e.g. `cli`, `web` or `job`.
+#[derive(Deserialize)]
+struct OriginV1 {
+    channel_type: String,
+}
+
+/// Schema version 2. Its `job_id` is left unread: version 1 has none.
+#[derive(Deserialize)]
+struct OriginV2 {
+    origin: SessionOrigin,
+}
+
+impl From<OriginV1> for SessionOrigin {
+    /// As carapace's own migration of its sessions maps them: every channel but a job's was the
+    /// user's.
+    fn from(OriginV1 { channel_type }: OriginV1) -> Self {
+        match channel_type.as_str() {
+            "job" => SessionOrigin::Job,
+            _ => SessionOrigin::User,
+        }
+    }
+}
+
+impl From<OriginV2> for SessionOrigin {
+    fn from(OriginV2 { origin }: OriginV2) -> Self {
+        origin
+    }
+}
+
+impl<Origin: Into<SessionOrigin>> From<Versioned<Origin>> for Archive {
+    fn from(Versioned { session, history }: Versioned<Origin>) -> Self {
+        Archive {
+            session: SessionInfo {
+                session_id: session.session_id,
+                origin: session.origin.into(),
+                title: session.title,
+                created_at: session.created_at,
+                forked_from: session.forked_from,
+            },
+            history,
+        }
+    }
 }
 
 /// Where a copied session came from.
@@ -123,10 +189,11 @@ pub fn parse(json: &str) -> Result<Archive, PluginError> {
         schema_version: u64,
     }
     let Version { schema_version } = serde_json::from_str(json)?;
-    if schema_version != SCHEMA_VERSION {
-        return Err(format!("unknown archive schema_version {schema_version}").into());
-    }
-    Ok(serde_json::from_str(json)?)
+    Ok(match schema_version {
+        1 => serde_json::from_str::<Versioned<OriginV1>>(json)?.into(),
+        2 => serde_json::from_str::<Versioned<OriginV2>>(json)?.into(),
+        _ => return Err(format!("unknown archive schema_version {schema_version}").into()),
+    })
 }
 
 #[cfg(test)]
@@ -135,13 +202,15 @@ mod tests {
 
     const ARCHIVE: &str =
         include_str!("../../../fixtures/carapace/sessions/2026/09/s-trip/conversation.json");
+    const ARCHIVE_V2: &str =
+        include_str!("../../../fixtures/carapace/sessions/2026/09/s-backup/conversation.json");
 
     #[test]
     fn an_archive_parses_into_its_session_and_events() {
         let archive = parse(ARCHIVE).unwrap();
 
         assert_eq!(archive.session.session_id, "s-trip");
-        assert_eq!(archive.session.channel_type, "cli");
+        assert_eq!(archive.session.origin, SessionOrigin::User);
         assert_eq!(archive.session.title.as_deref(), Some("Weekend trip"));
         assert!(archive.session.forked_from.is_none());
         assert_eq!(archive.history.len(), 20);
@@ -156,12 +225,78 @@ mod tests {
     }
 
     #[test]
+    fn a_version_2_archive_names_the_origin_itself() {
+        let archive = parse(ARCHIVE_V2).unwrap();
+
+        assert_eq!(archive.session.session_id, "s-backup");
+        assert_eq!(archive.session.origin, SessionOrigin::Job);
+        assert_eq!(
+            archive.session.title.as_deref(),
+            Some("Nightly backup check")
+        );
+        assert_eq!(archive.history.len(), 4);
+
+        let by_user = ARCHIVE_V2
+            .replace("\"origin\": \"job\"", "\"origin\": \"user\"")
+            .replace("\"job_id\": \"backup-check\"", "\"job_id\": null");
+        assert_eq!(parse(&by_user).unwrap().session.origin, SessionOrigin::User);
+    }
+
+    #[test]
+    fn a_version_1_session_is_a_jobs_only_on_the_job_channel() {
+        let on_channel = |channel: &str| {
+            let session = ARCHIVE.replace(
+                "\"channel_type\": \"cli\"",
+                &format!("\"channel_type\": \"{channel}\""),
+            );
+            parse(&session).unwrap().session.origin
+        };
+
+        assert_eq!(on_channel("job"), SessionOrigin::Job);
+        assert_eq!(on_channel("web"), SessionOrigin::User);
+        assert_eq!(on_channel("matrix"), SessionOrigin::User);
+    }
+
+    #[test]
+    fn an_archive_in_another_versions_shape_fails() {
+        let origin_as_version_1 =
+            ARCHIVE_V2.replace("\"schema_version\": 2", "\"schema_version\": 1");
+        let channel_as_version_2 =
+            ARCHIVE.replace("\"schema_version\": 1", "\"schema_version\": 2");
+
+        assert!(
+            parse(&origin_as_version_1)
+                .unwrap_err()
+                .to_string()
+                .starts_with("missing field `channel_type`")
+        );
+        assert!(
+            parse(&channel_as_version_2)
+                .unwrap_err()
+                .to_string()
+                .starts_with("missing field `origin`")
+        );
+    }
+
+    #[test]
+    fn an_origin_carapace_does_not_know_fails() {
+        let unknown = ARCHIVE_V2.replace("\"origin\": \"job\"", "\"origin\": \"webhook\"");
+
+        assert!(
+            parse(&unknown)
+                .unwrap_err()
+                .to_string()
+                .starts_with("unknown variant `webhook`")
+        );
+    }
+
+    #[test]
     fn another_schema_version_or_broken_json_fails() {
-        let newer = ARCHIVE.replace("\"schema_version\": 1", "\"schema_version\": 2");
+        let newer = ARCHIVE.replace("\"schema_version\": 1", "\"schema_version\": 3");
 
         assert_eq!(
             parse(&newer).unwrap_err().to_string(),
-            "unknown archive schema_version 2"
+            "unknown archive schema_version 3"
         );
         assert!(parse(&ARCHIVE[..ARCHIVE.len() / 2]).is_err());
         assert!(parse(r#"{"schema_version": 1, "session": {}, "history": []}"#).is_err());
