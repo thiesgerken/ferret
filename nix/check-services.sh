@@ -7,13 +7,14 @@ export PGUSER=ferret
 export PGDATABASE=ferret
 export DATABASE_URL="postgres://ferret@127.0.0.1:$PGPORT/ferret"
 export FERRET_TEST_IMAP=127.0.0.1:53143
+export FERRET_TEST_MATRIX=http://127.0.0.1:58008
 mkdir -p "$PGHOST" "$check_state/mail" "$check_state/run"
 
 stop_check_services() {
-  if [[ -n ${dovecot_pid:-} ]]; then
-    kill "$dovecot_pid" 2>/dev/null || true
-    wait "$dovecot_pid" 2>/dev/null || true
-  fi
+  for pid in ${dovecot_pid:-} ${tuwunel_pid:-}; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   pg_ctl -D "$check_state/postgres" -m immediate -w stop >/dev/null 2>&1 || true
   rm -rf "$check_state"
 }
@@ -101,6 +102,34 @@ for attempt in $(seq 1 100); do
   kill -0 "$dovecot_pid"
   if [[ $attempt == 100 ]]; then
     echo 'Dovecot did not become ready' >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+
+# The same homeserver settings as the development Compose's tuwunel, without federation or any
+# outbound request. Direct I/O is off because the sandbox's build directory may be a tmpfs.
+TUWUNEL_SERVER_NAME=example.org \
+  TUWUNEL_DATABASE_PATH="$check_state/tuwunel" \
+  TUWUNEL_ADDRESS=127.0.0.1 \
+  TUWUNEL_PORT=58008 \
+  TUWUNEL_ALLOW_REGISTRATION=true \
+  TUWUNEL_REGISTRATION_TOKEN=ferret-test \
+  TUWUNEL_ALLOW_FEDERATION=false \
+  TUWUNEL_TRUSTED_SERVERS='[]' \
+  TUWUNEL_CREATE_ADMIN_ROOM=false \
+  TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX= \
+  TUWUNEL_LOG_COLORS=false \
+  TUWUNEL_ROCKSDB_DIRECT_IO=false \
+  tuwunel &
+tuwunel_pid=$!
+for attempt in $(seq 1 300); do
+  if (echo >/dev/tcp/127.0.0.1/58008) 2>/dev/null; then
+    break
+  fi
+  kill -0 "$tuwunel_pid"
+  if [[ $attempt == 300 ]]; then
+    echo 'tuwunel did not become ready' >&2
     exit 1
   fi
   sleep 0.1

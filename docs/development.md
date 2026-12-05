@@ -122,7 +122,7 @@ Next serves port 3000 and proxies API requests to the Compose server at 8380. Se
 
 ## Tests and checks
 
-`ciBuilds.<host-system>` contains every mandatory check, runtime package/image, the Helm chart archive and the CI tool profile; `ciBuilds.x86_64-linux` also holds the Presswerk CLI the release jobs run. Checks cover Rust fmt/Clippy/tests, SQLx metadata and GraphQL schema freshness, frontend lint/tests/build/type checking and Helm validation. Database tests use isolated PostgreSQL 18 with `pg_search`/`pgvector` and Dovecot inside the Nix sandbox, without Docker or existing developer data.
+`ciBuilds.<host-system>` contains every mandatory check, runtime package/image, the Helm chart archive and the CI tool profile; `ciBuilds.x86_64-linux` also holds the Presswerk CLI the release jobs run. Checks cover Rust fmt/Clippy/tests, SQLx metadata and GraphQL schema freshness, frontend lint/tests/build/type checking and Helm validation. Database tests use isolated PostgreSQL 18 with `pg_search`/`pgvector`, Dovecot and the tuwunel Matrix homeserver inside the Nix sandbox, without Docker or existing developer data.
 
 For individual outputs, replace `<system>` with `x86_64-linux` or `aarch64-linux` (also on Apple Silicon):
 
@@ -159,7 +159,7 @@ result-ci-tools/bin/python scripts/smoke-images.py
 
 The smoke uses disposable volumes and dynamic ports. It checks server health/login, Git ingestion and keyword search, frontend/static/404 responses, archive health and an authenticated read, and non-root/read-only execution. It requires no model download or WhatsApp account.
 
-For focused host tests, `.cargo/config.toml` supplies development database/mailbox defaults. Start `paradedb` and `docker compose up -d --scale dovecot=1 dovecot`, then use `cargo test --workspace --locked`. Linux files-plugin tests additionally require `FERRET_TEST_FILES_ROOT` to name an empty disposable mount. Nix checks supply their own isolated tmpfs. Never use personal files as test fixtures.
+For focused host tests, `.cargo/config.toml` supplies development database/mailbox/homeserver defaults. Start `paradedb`, `docker compose up -d --scale dovecot=1 dovecot` and `docker compose up -d --scale tuwunel=1 tuwunel`, then use `cargo test --workspace --locked`. Linux files-plugin tests additionally require `FERRET_TEST_FILES_ROOT` to name an empty disposable mount. Nix checks supply their own isolated tmpfs. Never use personal files as test fixtures.
 
 The Gitea regression suite (`cargo test -p ferret-server --test integration gitea_plugin::`) uses the real Ferret server/ParadeDB, temporary Git repositories served over authenticated HTTP, and deterministic Gitea API responses. It does not need a Gitea account or container. It covers discovery pagination, repository/file patterns, threaded discussions/reviews, edits/deletions, rename/exclusion behavior and the connection-wide sweep/cursor failure gate.
 
