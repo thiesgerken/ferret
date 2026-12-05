@@ -109,7 +109,9 @@ impl ChatOrigin for ArchiveClient {
             });
         Ok(Journal {
             high: archive.high,
-            status: format!("Local archive only; collector status {status}, last received envelope {last_received}"),
+            status: format!(
+                "Local archive only; collector status {status}, last received envelope {last_received}"
+            ),
         })
     }
 
