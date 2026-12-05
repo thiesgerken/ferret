@@ -53,5 +53,6 @@ ferret-signal-archive = { path = "../ferret-signal-archive" }
 ferret-whatsapp-archive = { path = "../ferret-whatsapp-archive" }
 futures-util.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
 yrs.workspace = true

@@ -142,7 +142,13 @@ async fn concurrent_searches_observe_a_refreshed_scope_after_sixty_seconds(pool:
     assert_eq!(cached.documents_in_scope, 1);
     assert_eq!(cached.total, 2);
 
-    tokio::time::sleep(Duration::from_secs(61)).await;
+    // The cache reads tokio's clock, which this current-thread test runtime shares with the
+    // server. The jump needs no real minute: nothing is in flight while the clock is paused, so
+    // no request or query can see a timeout fire early, and the timers it does fire (idle
+    // connections closing) are the ones a real minute would fire too.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::resume();
     let responses = futures_util::future::join_all(
         (0..16).map(|_| async { api.search(&query(&[])).await.unwrap() }),
     )
