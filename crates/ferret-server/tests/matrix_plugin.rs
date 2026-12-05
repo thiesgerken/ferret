@@ -603,7 +603,10 @@ async fn later_runs_rebuild_only_what_changed_and_sweep_what_left(pool: PgPool) 
         (stats["put"].as_i64(), stats["unchanged"].as_i64()),
         (Some(1), Some(0))
     );
-    assert!(log.contains("1 rooms rebuilt"), "{log}");
+    assert!(
+        log.contains("0 rooms rebuilt, 1 rooms appended to"),
+        "{log}"
+    );
     let docs = documents(&server, &pool).await;
     assert!(in_room(&docs, &chat)[0].text.contains("Newsentinel"));
 
@@ -736,6 +739,150 @@ async fn messages_sent_during_a_run_are_never_lost(pool: PgPool) {
         assert!(
             text.contains(&format!("Concurrentsentinel{n:02}")),
             "message {n} lost"
+        );
+    }
+}
+
+/// What a full rebuild would put for each document, to compare runs by.
+async fn snapshot(server: &TestServer, pool: &PgPool) -> Vec<Value> {
+    let mut docs: Vec<_> = documents(server, pool)
+        .await
+        .into_iter()
+        .map(|doc| {
+            json!([
+                doc.source,
+                doc.external_id,
+                doc.title,
+                doc.text,
+                doc.authors,
+                doc.url,
+                doc.thread,
+                doc.created_at,
+                doc.meta
+            ])
+        })
+        .collect();
+    docs.sort_by_key(|doc| doc[1].to_string());
+    docs
+}
+
+#[sqlx::test(migrations = false)]
+async fn appending_puts_the_segments_a_full_rebuild_would(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let alice = homeserver.register("alice").await;
+    let room = homeserver
+        .room(&me, &[&alice], json!({"name": "Long"}))
+        .await;
+    // Long messages fill segments, so the room has several and the last one is cut by size.
+    let long = |n: usize| format!("Longsentinel{n} {}", "word ".repeat(600));
+    for n in 0..5 {
+        let author = if n % 2 == 0 { &me } else { &alice };
+        homeserver.send(author, &room, &long(n)).await;
+    }
+    let server = start_server(pool.clone()).await;
+    let (worker, wid, id) = setup(&server, homeserver.config(&me, &me.user_id, &[], &[])).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+    let before = documents(&server, &pool).await.len();
+    assert!(before > 1);
+
+    // Many new messages in one run, short and long, and kinds segments skip.
+    for n in 0..30 {
+        let author = if n % 3 == 0 { &alice } else { &me };
+        let text = if n % 10 == 9 {
+            long(100 + n)
+        } else {
+            format!("Short{n}")
+        };
+        homeserver.send(author, &room, &text).await;
+    }
+    let reaction =
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$unknown", "key": "+1"}});
+    homeserver
+        .event(&alice, &room, "m.reaction", reaction)
+        .await;
+    homeserver.send(&me, &room, "Lastsentinel").await;
+    due(&server, &id).await;
+    let (status, error, stats, log) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert!(
+        log.contains("0 rooms rebuilt, 1 rooms appended to"),
+        "{log}"
+    );
+    assert_eq!(stats["deleted"], 0, "{stats}");
+    let appended = snapshot(&server, &pool).await;
+    assert!(appended.len() > before);
+
+    // A full rebuild of the same room puts nothing new and removes nothing.
+    sqlx::query("update connections set state = '{}'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    due(&server, &id).await;
+    let (status, error, stats, log) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert!(
+        log.contains("1 rooms rebuilt, 0 rooms appended to"),
+        "{log}"
+    );
+    assert_eq!(
+        (stats["put"].as_i64(), stats["deleted"].as_i64()),
+        (Some(0), Some(0)),
+        "{stats}"
+    );
+    assert_eq!(snapshot(&server, &pool).await, appended);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_change_beyond_new_messages_rebuilds_the_room(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let room = homeserver.room(&me, &[], json!({"name": "Notes"})).await;
+    let first = homeserver.send(&me, &room, "First").await;
+    let second = homeserver.send(&me, &room, "Second").await;
+    let server = start_server(pool.clone()).await;
+    let (worker, wid, id) = setup(&server, homeserver.config(&me, &me.user_id, &[], &[])).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+    let run = async |expected: &str| {
+        due(&server, &id).await;
+        let (status, error, _, log) = execute(&worker, wid, &pool).await;
+        assert_eq!(status, "succeeded", "{error:?}");
+        assert!(log.contains(expected), "{expected} in {log}");
+    };
+
+    homeserver.edit(&me, &room, &first, "First, edited").await;
+    run("1 rooms rebuilt, 0 rooms appended to").await;
+    // What the last run already rendered doesn't count as new.
+    homeserver.send(&me, &room, "Third").await;
+    run("0 rooms rebuilt, 1 rooms appended to").await;
+    homeserver.redact(&me, &room, &second).await;
+    run("1 rooms rebuilt, 0 rooms appended to").await;
+    homeserver
+        .state(
+            &me,
+            &room,
+            "m.room.name",
+            "",
+            json!({"name": "Renamed notes"}),
+        )
+        .await;
+    run("1 rooms rebuilt, 0 rooms appended to").await;
+    homeserver.send(&me, &room, "Fourth").await;
+    run("0 rooms rebuilt, 1 rooms appended to").await;
+    let docs = documents(&server, &pool).await;
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].title.as_deref(), Some("Renamed notes"));
+    for (part, shown) in [
+        ("First, edited", true),
+        ("Second", false),
+        ("Third", true),
+        ("Fourth", true),
+    ] {
+        assert_eq!(
+            docs[0].text.contains(part),
+            shown,
+            "{part} in {}",
+            docs[0].text
         );
     }
 }
