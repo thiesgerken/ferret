@@ -17,7 +17,7 @@ use serde_json::{Map, json};
 
 use super::{
     Outcome, PluginError, Run,
-    chat::{self, ChatOrigin, Cursor, Journal, Segments, Settings},
+    chat::{self, Changes, ChatOrigin, Cursor, Segments, Settings},
 };
 
 pub const NAME: &str = "signal";
@@ -83,13 +83,8 @@ impl ArchiveClient {
             .await
             .map_err(|_| "Signal chat archive returned invalid data".into())
     }
-}
 
-impl ChatOrigin for ArchiveClient {
-    type Chat = Chat;
-    type Checkpoint = i64;
-
-    async fn journal(&self) -> Result<Journal<i64>, PluginError> {
+    async fn journal(&self) -> Result<(i64, String), PluginError> {
         let archive: Archive = self.get("/v1/archive", &[]).await?;
         if archive.store_id != self.expected_store_id {
             return Err("Signal chat archive does not match expected_store_id; inspect the authenticated chat archive before deliberately updating the connection configuration".into());
@@ -107,15 +102,15 @@ impl ChatOrigin for ArchiveClient {
             .map_or("never".to_owned(), |at| {
                 at.format("%Y-%m-%d %H:%M:%S UTC").to_string()
             });
-        Ok(Journal {
-            high: archive.high,
-            status: format!(
+        Ok((
+            archive.high,
+            format!(
                 "Local archive only; collector status {status}, last received envelope {last_received}"
             ),
-        })
+        ))
     }
 
-    async fn chats(&self) -> Result<BTreeMap<String, Chat>, PluginError> {
+    async fn inventory(&self) -> Result<BTreeMap<String, Chat>, PluginError> {
         let mut chats = BTreeMap::new();
         let mut after = String::new();
         loop {
@@ -144,8 +139,7 @@ impl ChatOrigin for ArchiveClient {
     }
 
     /// Every change is a reason to rebuild its chat from the chat archive's current state.
-    async fn changes(&self, after: &i64, through: &i64) -> Result<BTreeSet<String>, PluginError> {
-        let (mut after, through) = (*after, *through);
+    async fn drain(&self, mut after: i64, through: i64) -> Result<BTreeSet<String>, PluginError> {
         let mut affected = BTreeSet::new();
         loop {
             let page: ChangesPage = self
@@ -182,10 +176,36 @@ impl ChatOrigin for ArchiveClient {
             }
         }
     }
+}
+
+impl ChatOrigin for ArchiveClient {
+    type Chat = Chat;
+    type Checkpoint = i64;
+
+    async fn changes(&self, after: Option<&i64>) -> Result<Changes<i64>, PluginError> {
+        let (high, status) = self.journal().await?;
+        let chats = match after {
+            Some(after) => self.drain(*after, high).await?,
+            None => BTreeSet::new(),
+        };
+        Ok(Changes {
+            high,
+            chats,
+            status,
+        })
+    }
+
+    async fn chats(
+        &self,
+        _: Option<&BTreeMap<String, Chat>>,
+        _: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Chat>, PluginError> {
+        self.inventory().await
+    }
 
     /// An empty drain still sends the pinned `store_id`, which a replaced chat archive rejects.
     async fn recheck(&self, checkpoint: &i64) -> Result<(), PluginError> {
-        self.changes(checkpoint, checkpoint).await.map(drop)
+        self.drain(*checkpoint, *checkpoint).await.map(drop)
     }
 
     fn indexable(_: &Chat) -> bool {

@@ -347,14 +347,15 @@ async fn joined_rooms_become_segments_by_network_until_the_account_leaves(pool: 
     assert_eq!(unnamed_docs[0].title.as_deref(), Some(unnamed.as_str()));
     assert_eq!(unnamed_docs[0].source, "chat/matrix/native");
 
-    // Every run is a full one: nothing changed, nothing is put again.
+    // Nothing changed: no room is read again.
     due(&server, &id).await;
-    let (status, error, stats, _) = execute(&worker, wid, &pool).await;
+    let (status, error, stats, log) = execute(&worker, wid, &pool).await;
     assert_eq!(status, "succeeded", "{error:?}");
     assert_eq!(
         (stats["put"].as_i64(), stats["unchanged"].as_i64()),
-        (Some(0), Some(4))
+        (Some(0), Some(0))
     );
+    assert!(log.contains("0 rooms rebuilt"), "{log}");
 
     homeserver.leave(&me, &bridged_direct).await;
     due(&server, &id).await;
@@ -554,5 +555,187 @@ async fn messages_show_their_latest_content_without_what_segments_skip(pool: PgP
         "Callsentinel",
     ] {
         assert!(!text.contains(absent), "{absent} in {text}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn later_runs_rebuild_only_what_changed_and_sweep_what_left(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let alice = homeserver.register("alice").await;
+    let bot = homeserver.register("whatsappbot").await;
+    let ghost = homeserver.register("whatsapp").await;
+    let chat = homeserver
+        .room(&me, &[&alice], json!({"name": "Chat"}))
+        .await;
+    let quiet = homeserver.room(&me, &[], json!({"name": "Quiet"})).await;
+    let group = homeserver
+        .room(&me, &[&bot, &ghost], json!({"name": "Group"}))
+        .await;
+    homeserver
+        .state(
+            &me,
+            &group,
+            "m.bridge",
+            "whatsapp",
+            bridge("whatsapp", &bot),
+        )
+        .await;
+    let soon_secret = homeserver
+        .room(&me, &[], json!({"name": "Soon secret"}))
+        .await;
+    homeserver.send(&alice, &chat, "Hello").await;
+    for room in [&quiet, &group, &soon_secret] {
+        homeserver.send(&me, room, "Hello").await;
+    }
+    homeserver.send(&ghost, &group, "From the bridge").await;
+    let server = start_server(pool.clone()).await;
+    let config = homeserver.config(&me, &me.user_id, &[], &[]);
+    let (worker, wid, id) = setup(&server, config).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+    assert_eq!(documents(&server, &pool).await.len(), 4);
+
+    homeserver.send(&alice, &chat, "Newsentinel").await;
+    due(&server, &id).await;
+    let (status, error, stats, log) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert_eq!(
+        (stats["put"].as_i64(), stats["unchanged"].as_i64()),
+        (Some(1), Some(0))
+    );
+    assert!(log.contains("1 rooms rebuilt"), "{log}");
+    let docs = documents(&server, &pool).await;
+    assert!(in_room(&docs, &chat)[0].text.contains("Newsentinel"));
+
+    // A rename and a display name change are state events: their rooms re-render.
+    homeserver
+        .state(&me, &group, "m.room.name", "", json!({"name": "Renamed"}))
+        .await;
+    let member = json!({"membership": "join", "displayname": "Alice Renamed"});
+    homeserver
+        .state(&alice, &chat, "m.room.member", &alice.user_id, member)
+        .await;
+    due(&server, &id).await;
+    let (status, error, _, log) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert!(log.contains("2 rooms rebuilt"), "{log}");
+    let docs = documents(&server, &pool).await;
+    assert_eq!(in_room(&docs, &group)[0].title.as_deref(), Some("Renamed"));
+    assert!(
+        in_room(&docs, &chat)[0]
+            .authors
+            .contains(&"Alice Renamed".to_owned())
+    );
+
+    // Leaving the bridged group sweeps it at the source the previous run put it in.
+    homeserver.leave(&me, &group).await;
+    let encryption = json!({"algorithm": "m.megolm.v1.aes-sha2"});
+    homeserver
+        .state(&me, &soon_secret, "m.room.encryption", "", encryption)
+        .await;
+    due(&server, &id).await;
+    let (status, error, stats, log) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert_eq!(stats["deleted"], 2, "{stats}");
+    assert!(log.contains("1 encrypted rooms skipped"), "{log}");
+    let docs = documents(&server, &pool).await;
+    assert!(in_room(&docs, &group).is_empty());
+    assert!(in_room(&docs, &soon_secret).is_empty());
+
+    // A settings change reconciles in full.
+    update(
+        &server,
+        &id,
+        homeserver.config(&me, &me.user_id, &[], &[&quiet]),
+    )
+    .await;
+    let (status, error, stats, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert_eq!(
+        (stats["unchanged"].as_i64(), stats["deleted"].as_i64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(documents(&server, &pool).await.len(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_unusable_checkpoint_recovers_every_room(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let kept = homeserver.room(&me, &[], json!({"name": "Kept"})).await;
+    let left = homeserver.room(&me, &[], json!({"name": "Left"})).await;
+    homeserver.send(&me, &kept, "Hello").await;
+    homeserver.send(&me, &left, "Hello").await;
+    let server = start_server(pool.clone()).await;
+    let (worker, wid, id) = setup(&server, homeserver.config(&me, &me.user_id, &[], &[])).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+
+    homeserver.send(&me, &kept, "Newsentinel").await;
+    homeserver.leave(&me, &left).await;
+    // Homeservers differ here: Synapse rejects an unknown token, which restarts the run as a full
+    // reconciliation; tuwunel syncs from the start, so every room counts as changed.
+    sqlx::query(
+        "update connections set state = jsonb_set(state, '{checkpoint}', '\"not-a-token\"')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    due(&server, &id).await;
+    let (status, error, stats, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert_eq!(stats["deleted"], 1, "{stats}");
+    let docs = documents(&server, &pool).await;
+    assert_eq!(docs.len(), 1);
+    assert!(docs[0].text.contains("Newsentinel"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn messages_sent_during_a_run_are_never_lost(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let rooms: Vec<_> = futures_util::future::join_all(
+        (0..4).map(|n| homeserver.room(&me, &[], json!({"name": format!("Room {n}")}))),
+    )
+    .await;
+    for room in &rooms {
+        homeserver.send(&me, room, "Hello").await;
+    }
+    let server = start_server(pool.clone()).await;
+    let (worker, wid, id) = setup(&server, homeserver.config(&me, &me.user_id, &[], &[])).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+
+    // Whatever the interleaving, the drain or the next run picks every message up.
+    homeserver.send(&me, &rooms[0], "Starter").await;
+    let writer = {
+        let rooms = rooms.clone();
+        let me = Account {
+            user_id: me.user_id.clone(),
+            token: me.token.clone(),
+        };
+        tokio::spawn(async move {
+            let homeserver = Homeserver::new();
+            for n in 0..20 {
+                let room = &rooms[n % rooms.len()];
+                homeserver
+                    .send(&me, room, &format!("Concurrentsentinel{n:02}"))
+                    .await;
+            }
+        })
+    };
+    due(&server, &id).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+    writer.await.unwrap();
+    due(&server, &id).await;
+    assert_eq!(execute(&worker, wid, &pool).await.0, "succeeded");
+    let text: String = documents(&server, &pool)
+        .await
+        .into_iter()
+        .map(|doc| doc.text)
+        .collect();
+    for n in 0..20 {
+        assert!(
+            text.contains(&format!("Concurrentsentinel{n:02}")),
+            "message {n} lost"
+        );
     }
 }

@@ -355,9 +355,12 @@ pub struct Cursor<C, K> {
     pub chats: BTreeMap<String, C>,
 }
 
-/// The change journal's current head.
-pub struct Journal<K> {
+/// What changed at an origin since a checkpoint, up to the journal's current head.
+pub struct Changes<K> {
+    /// The head the changes run up to: the next checkpoint.
     pub high: K,
+    /// The chats with changes after the checkpoint; empty without one.
+    pub chats: BTreeSet<String>,
     /// The origin's state, for the run log.
     pub status: String,
 }
@@ -376,21 +379,26 @@ impl std::fmt::Display for Expired {
 impl std::error::Error for Expired {}
 
 /// A chat origin's API: a chat inventory keyed by chat ID, and a change journal naming the chats
-/// whose messages changed.
+/// that changed.
 pub trait ChatOrigin {
     type Chat: PartialEq + Serialize;
     /// A position in the change journal, opaque to the reconciliation.
     type Checkpoint: Serialize;
 
-    async fn journal(&self) -> Result<Journal<Self::Checkpoint>, PluginError>;
-    async fn chats(&self) -> Result<BTreeMap<String, Self::Chat>, PluginError>;
-    /// The chats with changes in `(after, through]`. Fails with [`Expired`] when the journal can
-    /// no longer replay from `after`.
+    /// The journal's head, and the chats with changes after `after`, if given. Must check the
+    /// origin's identity first. Fails with [`Expired`] when the journal can no longer replay from
+    /// `after`.
     async fn changes(
         &self,
-        after: &Self::Checkpoint,
-        through: &Self::Checkpoint,
-    ) -> Result<BTreeSet<String>, PluginError>;
+        after: Option<&Self::Checkpoint>,
+    ) -> Result<Changes<Self::Checkpoint>, PluginError>;
+    /// The current inventory. Given the `previous` one, an origin may take its entries for chats
+    /// outside `changed` as they are.
+    async fn chats(
+        &self,
+        previous: Option<&BTreeMap<String, Self::Chat>>,
+        changed: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Self::Chat>, PluginError>;
     /// Must reach the origin and fail if its identity changed or the journal from `checkpoint`
     /// is no longer replayable: it is the last check before a sweep deletes documents.
     async fn recheck(&self, checkpoint: &Self::Checkpoint) -> Result<(), PluginError>;
@@ -437,45 +445,64 @@ async fn reconcile_from<A: ChatOrigin>(
     cursor_version: u32,
     stats: &mut RunStats,
 ) -> Result<Cursor<A::Chat, A::Checkpoint>, PluginError> {
-    let start = origin.journal().await?;
+    let previous = previous.filter(|cursor| cursor.settings == *settings);
+    let start = origin
+        .changes(previous.map(|cursor| &cursor.checkpoint))
+        .await?;
     run.log.line(start.status);
-    let full = previous.is_none_or(|cursor| cursor.settings != *settings);
-    let beginning = if full {
-        &start.high
-    } else {
-        &previous.expect("incremental cursor").checkpoint
-    };
-    let mut chats = origin.chats().await?;
+    let previous_chats = previous.map(|cursor| &cursor.chats);
+    let mut chats = origin.chats(previous_chats, &start.chats).await?;
     validate_filters(settings, &chats)?;
-    let root_sync = if full {
-        Some(run.api.start_sync(&run.source).await?.sync_id)
-    } else {
-        None
+    let (root_sync, affected) = match previous_chats {
+        None => (
+            Some(run.api.start_sync(&run.source).await?.sync_id),
+            chats.keys().cloned().collect(),
+        ),
+        Some(previous_chats) => {
+            let mut affected = start.chats;
+            affected.extend(metadata_changes(previous_chats, &chats));
+            (None, affected)
+        }
     };
-    let mut affected = if full {
-        chats.keys().cloned().collect()
-    } else {
-        let mut affected = origin.changes(beginning, &start.high).await?;
-        affected.extend(metadata_changes(
-            &previous.expect("incremental cursor").chats,
-            &chats,
-        ));
-        affected
-    };
+    let mut checkpoint = start.high;
     let mut syncs = Vec::new();
-    rebuild(run, origin, settings, &chats, &affected, &mut syncs, stats).await?;
-    // Capture the replay boundary after traversal, not before it: backfill can arrive behind
-    // both keysets. This fixed drain is finite even when the collector keeps writing.
-    let end = origin.journal().await?;
-    let latest_chats = origin.chats().await?;
-    validate_filters(settings, &latest_chats)?;
-    affected = origin.changes(&start.high, &end.high).await?;
-    affected.extend(metadata_changes(&chats, &latest_chats));
-    chats = latest_chats;
-    rebuild(run, origin, settings, &chats, &affected, &mut syncs, stats).await?;
+    // Nothing traversed, nothing to drain: what changed since the start, the next run reads.
+    if !affected.is_empty() {
+        rebuild(
+            run,
+            origin,
+            settings,
+            previous_chats,
+            &chats,
+            &affected,
+            &mut syncs,
+            stats,
+        )
+        .await?;
+        // Capture the replay boundary after traversal, not before it: backfill can arrive behind
+        // both keysets. This fixed drain is finite even when the origin keeps changing.
+        let end = origin.changes(Some(&checkpoint)).await?;
+        let latest_chats = origin.chats(Some(&chats), &end.chats).await?;
+        validate_filters(settings, &latest_chats)?;
+        let mut affected = end.chats;
+        affected.extend(metadata_changes(&chats, &latest_chats));
+        rebuild(
+            run,
+            origin,
+            settings,
+            Some(&chats),
+            &latest_chats,
+            &affected,
+            &mut syncs,
+            stats,
+        )
+        .await?;
+        chats = latest_chats;
+        checkpoint = end.high;
+    }
     // No traversal failure authorizes any sweep. Recheck retention and identity immediately
-    // before destructive commits, even when the final change page was empty.
-    origin.recheck(beginning).await?;
+    // before each destructive commit.
+    let beginning = previous.map_or(&checkpoint, |cursor| &cursor.checkpoint);
     for sync in syncs.iter().copied().chain(root_sync) {
         origin.recheck(beginning).await?;
         stats.deleted += run.api.commit_sync(sync).await?.deleted;
@@ -489,7 +516,7 @@ async fn reconcile_from<A: ChatOrigin>(
     ));
     Ok(Cursor {
         version: cursor_version,
-        checkpoint: end.high,
+        checkpoint,
         settings: settings.clone(),
         chats,
     })
@@ -522,10 +549,14 @@ fn metadata_changes<C: PartialEq>(
         .collect()
 }
 
+/// Rebuilds every `affected` chat in a thread sync at its source, and at the source it had
+/// `before` if that differs, so segments a chat left behind are swept too.
+#[allow(clippy::too_many_arguments)]
 async fn rebuild<A: ChatOrigin>(
     run: &Run,
     origin: &A,
     settings: &Settings,
+    before: Option<&BTreeMap<String, A::Chat>>,
     chats: &BTreeMap<String, A::Chat>,
     affected: &BTreeSet<String>,
     syncs: &mut Vec<Uuid>,
@@ -533,13 +564,18 @@ async fn rebuild<A: ChatOrigin>(
 ) -> Result<(), PluginError> {
     for id in affected {
         let chat = chats.get(id);
-        // ponytail: a chat gone from the inventory, or whose source changed, leaves segments at
-        // its old source that this thread sync doesn't cover; a full run's root sync sweeps them.
-        // Incremental runs of an origin with per-chat sources need the previous inventory's
-        // source here.
-        let source = chat.map_or_else(|| run.source.clone(), |chat| A::source(&run.source, chat));
-        let sync = run.api.start_thread_sync(&source, id).await?.sync_id;
-        syncs.push(sync);
+        let mut sources: BTreeSet<_> = [before.and_then(|before| before.get(id)), chat]
+            .into_iter()
+            .flatten()
+            .map(|chat| A::source(&run.source, chat))
+            .collect();
+        // A chat neither inventory knows can only have segments at the root.
+        if sources.is_empty() {
+            sources.insert(run.source.clone());
+        }
+        for source in sources {
+            syncs.push(run.api.start_thread_sync(&source, id).await?.sync_id);
+        }
         if let Some(chat) = chat.filter(|chat| A::indexable(chat) && settings.allows(id)) {
             origin.ingest_chat(run, chat, stats).await?;
         }
