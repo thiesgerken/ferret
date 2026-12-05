@@ -15,13 +15,13 @@ async-imap = { version = "0.12", default-features = false, features = ["runtime-
 base64 = "0.23"
 chacha20poly1305 = "0.11"
 chrono = { version = "0.4", default-features = false }
-croner = "4"
+croner = "5"
 futures-util = "0.3"
 axum = "0.8"
 axum-extra = { version = "0.12", default-features = false, features = ["query"] }
 getrandom = "0.4"
 globset = "0.4"
-jsonschema = { version = "0.61", default-features = false }
+jsonschema = { version = "0.64", default-features = false }
 lol_html = "3"
 mail-parser = "1.0"
 parking_lot = "0.13"
