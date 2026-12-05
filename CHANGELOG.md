@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.41.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(plugins): read carapace session archives of schema version 2
+
+### ♻️ Refactor code
+
+- refactor(plugins): name a carapace turn's meta key session_origin
+
 ## v0.40.1 (2026-12-05)
 
 ### ⬆️ Upgrade dependencies
