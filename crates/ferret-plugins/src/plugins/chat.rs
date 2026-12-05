@@ -333,8 +333,9 @@ impl<'a> Segments<'a> {
 pub struct Settings {
     pub url: String,
     /// The identity the connection pins its origin to.
-    // The chat archives' stored cursors name it after their store ID.
-    #[serde(rename = "expected_store_id")]
+    // Signal and WhatsApp cursors saved before the field was origin-neutral call it
+    // `expected_store_id`; reading them under that name keeps their next run incremental.
+    #[serde(alias = "expected_store_id")]
     pub identity: String,
     pub allow_chats: BTreeSet<String>,
     pub block_chats: BTreeSet<String>,
@@ -601,4 +602,33 @@ async fn update<A: ChatOrigin>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_saved_under_the_store_id_name_still_match() {
+        let settings = Settings {
+            url: "http://archive.example.org".to_owned(),
+            identity: "0123456789abcdef0123456789abcdef".to_owned(),
+            allow_chats: BTreeSet::new(),
+            block_chats: BTreeSet::from(["a-chat".to_owned()]),
+        };
+        let saved = json!({
+            "url": "http://archive.example.org",
+            "expected_store_id": "0123456789abcdef0123456789abcdef",
+            "allow_chats": [],
+            "block_chats": ["a-chat"],
+        });
+        let read: Settings = serde_json::from_value(saved).unwrap();
+        assert!(
+            read == settings,
+            "a changed identity would force a full reconciliation"
+        );
+        let fresh = serde_json::to_value(&settings).unwrap();
+        assert_eq!(fresh["identity"], "0123456789abcdef0123456789abcdef");
+        assert!(serde_json::from_value::<Settings>(fresh).unwrap() == settings);
+    }
 }
