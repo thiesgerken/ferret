@@ -9,8 +9,9 @@ on:
     secrets:
       # Release runs and same-repository PRs pass it; fork PRs get no secrets and only read the cache.
       # A same-repository PR could poison the cache, but whoever can push a branch here can push main
-      # today too (one collaborator, no protection on main), so that grants nothing new.
-      # Revisit once someone else gets push access or main requires reviews.
+      # today too (one collaborator plus Renovate's GitHub App for its renovate/* branches, no
+      # protection on main), so that grants nothing new. Revisit once anyone else gets push access
+      # or main requires reviews.
       CACHIX_AUTH_TOKEN:
         required: false
 
