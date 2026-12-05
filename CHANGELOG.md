@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.40.1 (2026-12-05)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade traefik Docker tag to v3.8
+
 ## v0.40.0 (2026-12-05)
 
 ### ✨ Introduce new features
