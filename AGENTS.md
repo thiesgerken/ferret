@@ -51,7 +51,9 @@ crates/
   ferret-api/        shared request and response types, plus a small HTTP client
 frontend/            Next.js UI
 docs/                conception, glossary, ADRs
-docker-compose.yml   development only, the deployment is the Helm chart
+docker-compose.yml   single-host deployment (docs/quickstart.md); clusters use the Helm chart
+scripts/services/    the dev stack's and the Nix checks' PostgreSQL, Dovecot and tuwunel
+process-compose.yaml the dev stack
 ```
 
 ## Testing

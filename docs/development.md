@@ -1,6 +1,6 @@
 # Development
 
-Use the [quickstart](quickstart.md) to try the app. The [contribution rules](../AGENTS.md), [glossary](glossary.md) and [ADRs](adr/) cover conventions and design decisions.
+The [quickstart](quickstart.md) deploys ferret on one host with Compose; development runs the [dev stack](#dev-stack). The [contribution rules](../AGENTS.md), [glossary](glossary.md) and [ADRs](adr/) cover conventions and design decisions.
 
 ## Tooling
 
@@ -26,62 +26,9 @@ The shell includes Rust, Node (with npm), sqlx, Git, Helm, Skopeo, and process-c
 | `frontend/src` | static Next.js UI, GraphQL operations and unit tests |
 | `frontend/schema.graphql` | checked generated server schema |
 | `.sqlx` | checked offline query metadata |
-| `docker`, `scripts/demo-seed.sh` | local config, origin fixtures and demo ingestion |
+| `docker`, `scripts/demo-seed.sh` | Compose deployment config, demo documents and their ingestion |
+| `scripts/services` | the dev stack's and the Nix checks' PostgreSQL, Dovecot and tuwunel |
 | `charts/ferret` | deployment templates and canonical Helm values |
-
-## Apple Silicon: build native ARM Linux images
-
-Install [Determinate Nix](https://docs.determinate.systems/) and authorize its Native Linux Builder with a free FlakeHub account:
-
-```sh
-determinate-nixd auth login
-determinate-nixd status
-nix build .#packages.aarch64-linux.{server,plugins,frontend}-image --out-link result-image
-for image in result-image*; do docker load -i "$image"; done
-export COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml:docker-compose.arm.yml
-```
-
-The local overlay selects `:local` images with `pull_policy: never`. The ARM overlay pins all services to `linux/arm64` and selects native TEI. No x86 emulation is needed.
-
-## Compose development
-
-Follow the [quickstart](quickstart.md) for initial startup and demo data.
-
-`latest` is the last release and may not match the checkout's configuration; set `FERRET_IMAGE_TAG` to the matching release/PR tag, or use local images.
-
-To use local images on x64:
-
-```sh
-nix build .#server-image .#plugins-image .#frontend-image --out-link result-image
-for image in result-image*; do docker load -i "$image"; done
-export COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml
-```
-
-On Apple Silicon, keep the three-file `COMPOSE_FILE` above. Rebuild an individual component and restart it with:
-
-```sh
-nix build .#packages.aarch64-linux.server-image && docker load -i result && docker compose up -d server
-# On x64 Linux: nix build .#server-image && docker load -i result && docker compose up -d server
-```
-
-Use `plugins-image`/`plugins` or `frontend-image`/`frontend` for the other components. The UI is at <http://127.0.0.1:3380>, the server at 8380 and the database at 5439. Inspect `docker compose logs -f server plugins` and Activity for diagnostics.
-
-Optional carapace demo:
-
-```sh
-export CARAPACE_KNOWLEDGE_DIR=/absolute/path/to/knowledge-repository
-COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}:docker-compose.demo.yml" docker compose up -d
-scripts/demo-seed.sh
-```
-
-The overlay mounts that local Git repository into workers and explicitly permits file transport for the demonstration. Only committed/mirrored content is indexed. Keep this exception out of untrusted deployments.
-
-### Standalone embedding maps
-
-The [Embedding Atlas scripts](../scripts/embedding-atlas/README.md) export one user's existing
-embeddings from local Postgres or Kubernetes and serve a private snapshot on localhost. The
-adjacent README covers prerequisites, commands, snapshot retention and production read load.
-This is separate from Explore and changes neither Ferret's schema nor its deployment.
 
 ## Dev stack
 
@@ -105,6 +52,15 @@ After changing `.env`, re-enter the dev shell (direnv does it on its own).
 On Linux everything runs natively from the dev shell, without Docker. On macOS, nix has no `pg_search` and marks tuwunel broken, so the stack runs ParadeDB's image and tuwunel's in Docker, named after the stack number and the checkout (`FERRET_DEV_INSTANCE`, e.g. `ferret-dev-0-ferret-postgres`); everything else stays native. The database lives in the Docker volume `<instance>-postgres` instead of `.dev-stack`, Matrix rooms only in the container. Before starting a container, a stack removes only the leftover container of its own name.
 
 The processes don't reload: restart `server` or `plugins` in process-compose after a change, which rebuilds first. The frontend's dev server reloads by itself and proxies API requests to the stack's server (`FERRET_SERVER_URL`).
+
+To index a local [carapace](plugins/carapace.md) knowledge repository too, set `FERRET_GIT_PROTOCOLS=https:file` in `.env` (process-compose passes `.env` to the plugin worker), restart the stack and seed with `CARAPACE_KNOWLEDGE_DIR=/absolute/path/to/knowledge-repository scripts/demo-seed.sh`. Only committed content is indexed. Keep file transport out of deployments.
+
+## Standalone embedding maps
+
+The [Embedding Atlas scripts](../scripts/embedding-atlas/README.md) export one user's existing
+embeddings from local Postgres or Kubernetes and serve a private snapshot on localhost. The
+adjacent README covers prerequisites, commands, snapshot retention and production read load.
+This is separate from Explore and changes neither Ferret's schema nor its deployment.
 
 ## Tests and checks
 
