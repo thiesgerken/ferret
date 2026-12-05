@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.41.3 (2026-12-05)
+
+### 👷 Add or update CI build system
+
+- ci: verify and publish the release commit in its own push run
+
+### 📝 Add or update documentation
+
+- docs(release): scope the queueing claim to push runs, rewrap AGENTS.md
+
 ## v0.41.2 (2026-12-05)
 
 ### ⬆️ Upgrade dependencies
