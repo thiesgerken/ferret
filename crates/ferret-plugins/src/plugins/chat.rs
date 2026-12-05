@@ -504,7 +504,7 @@ fn validate_filters<C>(
         .chain(&settings.block_chats)
         .any(|id| !chats.contains_key(id))
     {
-        return Err("Chat filter references a missing chat ID; inspect the authenticated archive inventory and update moved/removed IDs before retrying (filters fail closed)".into());
+        return Err("Chat filter references a missing chat ID the origin does not list; inspect the origin's chat inventory and update moved/removed IDs before retrying (filters fail closed)".into());
     }
     Ok(())
 }
@@ -532,9 +532,10 @@ async fn rebuild<A: ChatOrigin>(
 ) -> Result<(), PluginError> {
     for id in affected {
         let chat = chats.get(id);
-        // ponytail: a chat gone from the inventory has no source of its own left; a full run's
-        // root sync sweeps it below the root. Incremental runs of an origin with per-chat sources
-        // need the previous inventory's source here.
+        // ponytail: a chat gone from the inventory, or whose source changed, leaves segments at
+        // its old source that this thread sync doesn't cover; a full run's root sync sweeps them.
+        // Incremental runs of an origin with per-chat sources need the previous inventory's
+        // source here.
         let source = chat.map_or_else(|| run.source.clone(), |chat| A::source(&run.source, chat));
         let sync = run.api.start_thread_sync(&source, id).await?.sync_id;
         syncs.push(sync);
