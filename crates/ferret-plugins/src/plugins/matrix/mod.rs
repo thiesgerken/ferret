@@ -531,12 +531,21 @@ impl ChatOrigin for Homeserver {
         let Some(anchor) = anchor else {
             return Ok(false);
         };
-        let context: Context = self
-            .get(
+        let response = self
+            .request(
                 &["rooms", &room.id, "context", &anchor.opener],
                 &[("limit", "0")],
             )
             .await?;
+        // The opener can be gone (purged history) or hidden (history visibility): the room is
+        // rebuilt then, rather than failing the run and with it every room's cursor.
+        if matches!(
+            response.status(),
+            StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
+        ) {
+            return Ok(false);
+        }
+        let context: Context = Self::json(response).await?;
         let mut events = vec![context.event];
         events.extend(self.timeline(&room.id, Some(context.end)).await?);
         let Some(seen) = events
