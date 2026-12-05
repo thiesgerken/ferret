@@ -155,11 +155,11 @@ Create a migration instead of editing an applied one; follow AGENTS.md's timesta
 
 ```sh
 cargo sqlx migrate add --source crates/ferret-server/migrations describe_change
-DATABASE_URL=postgres://ferret:ferret@localhost:5439/ferret cargo sqlx migrate run --source crates/ferret-server/migrations
-DATABASE_URL=postgres://ferret:ferret@localhost:5439/ferret cargo sqlx prepare --workspace
+cargo sqlx migrate run --source crates/ferret-server/migrations
+cargo sqlx prepare --workspace
 ```
 
-Commit `.sqlx/` with query/migration changes. Builds use offline metadata; regeneration needs a migrated database. For GraphQL changes:
+Commit `.sqlx/` with query/migration changes. Builds use offline metadata; regeneration needs a migrated database, here the dev stack's, which the dev shell exports as `DATABASE_URL`. For GraphQL changes:
 
 ```sh
 cargo run --locked -q -p ferret-server -- schema > frontend/schema.graphql
