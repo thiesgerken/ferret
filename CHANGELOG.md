@@ -1,6 +1,65 @@
 # CHANGELOG
 
 
+## v0.40.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(plugins): append a Matrix room's new messages without re-reading it
+- feat(plugins): rebuild only the Matrix rooms that changed since the last run
+- feat(plugins): show a Matrix room's full message content
+- feat(plugins): index a Matrix account's joined rooms
+
+### 🐛 Fix a bug
+
+- fix(plugins): rebuild a Matrix room whose segment opener is gone
+- fix(plugins): ask /sync for the rooms the Matrix account left
+- fix(plugins): treat a cleared m.bridge as a native Matrix room
+- fix(plugins): read a Matrix room until /messages omits its end
+- fix(nix): start tuwunel in the check sandbox without resolv.conf
+
+### ♻️ Refactor code
+
+- refactor(plugins): classify a redacted Matrix message as skipped
+- refactor(plugins): let a chat origin pick segment sources and URLs
+- refactor(plugins): name the chat reconciliation's trait ChatOrigin
+- refactor(plugins): make the chat checkpoint opaque
+
+### 💬 Add or update text and literals
+
+- chore(plugins): word chat filter errors and sweep gaps for any origin
+- chore(plugins): say which bridge event names a Matrix room's network
+- chore(plugins): word the shared expiry log line for any chat origin
+
+### 🩹 Simple fix for a non-critical issue
+
+- fix(plugins): store a chat cursor's identity under its own name
+
+### 📝 Add or update documentation
+
+- docs(matrix): let the forward read decide between append and rebuild
+- docs(matrix): describe incremental runs and what forces a full one
+- docs(matrix): describe indexed content, edits, replies and redactions
+- docs(matrix): list Matrix in connections and describe ghost-joined DMs
+- docs(matrix): add the Matrix plugin guide
+- docs(conception): design the Matrix plugin
+
+### ✅ Add, update, or pass tests
+
+- test(plugins): append from an anchor a Matrix append wrote
+- test(matrix): answer a test homeserver /sync without news right away
+- test(plugins): pin edits of edits and edits of redacted Matrix messages
+- test(plugins): drop a Matrix test comment that described the fixture
+- test(matrix): run a tuwunel test homeserver in Compose and Nix checks
+
+### 🎨 Improve structure / format of the code
+
+- style(plugins): format the Signal journal status
+
+### 🚧 Work in progress
+
+- wip(plugins): start the Matrix integration branch
+
 ## v0.39.1 (2026-11-22)
 
 ### 🐛 Fix a bug
