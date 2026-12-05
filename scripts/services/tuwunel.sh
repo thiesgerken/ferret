@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # A throwaway Matrix homeserver for the Matrix plugin's tests and for trying the plugin by hand:
 # no federation and no outbound requests. Accounts register with the registration token
-# `ferret-test`. Without a tuwunel binary (nixpkgs marks it broken on macOS) it runs the same
-# settings in a container named after the dev stack's instance; rooms then live only in the
-# container.
+# `ferret-test`. nixpkgs marks tuwunel broken on macOS, so there it runs the same settings in a
+# container named after the dev stack's instance; rooms then live only in the container.
 set -euo pipefail
 data=$1
 port=$2
@@ -27,7 +26,7 @@ settings=(
   TUWUNEL_ROCKSDB_DIRECT_IO=false
 )
 
-if command -v tuwunel >/dev/null; then
+if [[ $(uname) != Darwin ]]; then
   exec env "${settings[@]}" TUWUNEL_DATABASE_PATH="$data" TUWUNEL_ADDRESS=127.0.0.1 \
     TUWUNEL_PORT="$port" tuwunel
 fi

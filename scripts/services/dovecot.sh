@@ -5,13 +5,18 @@
 set -euo pipefail
 data=$(mkdir -p "$1" && cd "$1" && pwd)
 port=$2
-mkdir -p "$data/mail" "$data/run"
+# Dovecot's unix sockets, on a short path: below a worktree they exceed macOS's 103-character
+# limit for socket paths. The port tells stacks apart.
+run=/tmp/ferret-dovecot-$port
+mkdir -p "$data/mail" "$data/state" "$run"
+# macOS refuses any finite data limit, and Dovecot's "unlimited" exceeds macOS's RLIM_INFINITY
+# (2^63 - 1), so default_vsz_limit is exactly that.
 
 cat > "$data/dovecot.conf" <<EOF
 dovecot_config_version = 2.4.1
 dovecot_storage_version = 2.4.1
-base_dir = $data/run
-state_dir = $data/run
+base_dir = $run
+state_dir = $data/state
 log_path = /dev/stderr
 protocols = imap
 listen = 127.0.0.1
@@ -21,8 +26,6 @@ default_internal_user = $(id -un)
 default_internal_group = $(id -gn)
 default_login_user = $(id -un)
 first_valid_uid = $(id -u)
-# macOS refuses any finite data limit, and Dovecot's `unlimited` exceeds macOS's RLIM_INFINITY
-# (2^63 - 1), so the limit is exactly that.
 default_vsz_limit = 9223372036854775807B
 mail_driver = maildir
 mail_path = $data/mail/%{user}
