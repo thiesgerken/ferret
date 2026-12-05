@@ -17,8 +17,8 @@ version. The release pipeline updates both version sources together.
 
 ## Development
 
-Compose is the primary environment; see the repository [quickstart](../docs/quickstart.md).
-For optional fast native iteration, run `nix develop` at the repository root before the commands
+The repository's [dev stack](../docs/development.md#dev-stack) runs the frontend with the server
+and everything else. To run it alone, enter `nix develop` at the repository root before the commands
 below. It provides Node 24 with npm, including native macOS tooling on Apple Silicon.
 
 ```bash
@@ -26,9 +26,9 @@ npm ci
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). `npm run dev` proxies `/graphql`, `/api/*` and
-`/auth/*` to `FERRET_SERVER_URL`. The default, `http://127.0.0.1:8380`, is the server from the
-repository's docker-compose.
+The [dev stack](../docs/development.md#dev-stack) runs it with the right settings. On its own,
+`npm run dev` proxies `/graphql`, `/mcp`, `/api/*` and `/auth/*` to the server `FERRET_SERVER_URL`
+names, which it requires, and serves [http://localhost:3000](http://localhost:3000).
 
 - `npm run lint`, `npm test` and `npm run build` are convenient iteration commands. The authoritative
   sandboxed lint/test/codegen/production-build/type-check definitions live in the root Nix flake.

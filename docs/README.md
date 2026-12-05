@@ -4,7 +4,7 @@ Ferret is a personal search index. It copies text from origins, indexes it, and 
 
 ## Try Ferret
 
-- [Quickstart](quickstart.md): start locally, seed documents, search, open an origin, and inspect a git run.
+- [Quickstart](quickstart.md): deploy on one host with Compose, seed documents, search, open an origin, and inspect a git run.
 - [Search](search.md): UI controls, query syntax, filters, ranking, threads and origin links.
 - [Connections](connections.md): configure scheduled plugins, inspect Activity, and manage indexed data.
 

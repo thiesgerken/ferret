@@ -1,40 +1,54 @@
 # Quickstart
 
-This walkthrough uses the development Compose stack and disposable demo data. Do not expose it to the internet: its admin password, worker secret, session secret, database password, and configuration encryption key are public development values. Use the [Helm chart](../charts/ferret/README.md) for deployment.
+This walkthrough deploys ferret on one host with Docker Compose, then optionally fills it with disposable demo data and finds a known document. For a cluster, use the [Helm chart](../charts/ferret/README.md) instead; for working on ferret itself, the [dev stack](development.md#dev-stack).
 
 ## Prerequisites
 
-- Install Git, Docker with Compose v2.24.4 or newer, Bash, curl, and jq. Run commands from the repository root.
-- Published images support Linux x64 only; x64 users do not need Nix.
+- Git, Docker with Compose v2.24.4 or newer, and OpenSSL; Bash, curl and jq for the demo data. Run commands from the repository root.
+- Published images support Linux x64 only. On Apple Silicon and other ARM hosts, build native images with Nix (below).
 - The first start downloads model weights. Allow disk space, memory, registry/Hugging Face network access, and time.
-- A healthy database does not mean the embedding model is ready.
+- Port 3380 on 127.0.0.1 must be free.
 
-### x64: pull published images
+Check out the release you deploy, so that the Compose file and the server configuration match its images, and pin the images to it:
 
 ```sh
-docker compose pull
+git checkout v<version>   # a release from https://github.com/thiesgerken/ferret/releases
+echo FERRET_IMAGE_TAG=<version> >> .env
 ```
 
-`latest` is the last release and may not match the checkout's configuration; set `FERRET_IMAGE_TAG` to the matching release/PR tag, or use [local images](development.md#compose-development).
+Without `FERRET_IMAGE_TAG`, Compose pulls `latest`, the last release, which may not match the checkout.
 
-### Apple Silicon: build native images
+## Generate the secrets
 
-Install [Determinate Nix](https://docs.determinate.systems/) and authorize its Native Linux Builder with a free FlakeHub account:
+Compose reads the secrets from `.env` and refuses to start without them. Generate each once:
+
+```sh
+cat >> .env <<EOF
+FERRET_DATABASE_PASSWORD=$(openssl rand -hex 32)
+FERRET_SESSION_SECRET=$(openssl rand -hex 32)
+FERRET_WORKER_SECRET=$(openssl rand -hex 32)
+FERRET_CONFIG_KEY=$(openssl rand -base64 32)
+FERRET_BOOTSTRAP_PASSWORD=$(openssl rand -base64 18)
+EOF
+chmod 600 .env
+```
+
+The session and worker secrets need at least 32 bytes, the config key is 32 random bytes in base64 and encrypts plugin credentials, and the bootstrap password needs at least 16 characters. Keep `.env` and its backups private: whoever has the config key and a database dump can read the stored credentials. Changing the database password later requires changing it inside the database too. [Configuration](configuration.md) explains each variable.
+
+## Apple Silicon: build native images
+
+Install [Determinate Nix](https://docs.determinate.systems/) and authorize its Native Linux Builder with a free FlakeHub account, then build and load the images and select the ARM overlay:
 
 ```sh
 determinate-nixd auth login
 nix build .#packages.aarch64-linux.{server,plugins,frontend}-image --out-link result-image
 for image in result-image*; do docker load -i "$image"; done
-export COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml:docker-compose.arm.yml
+echo COMPOSE_FILE=docker-compose.yml:docker-compose.arm.yml >> .env
 ```
 
-Keep `COMPOSE_FILE` set for subsequent commands. The overlays select local images without pulling replacements and native ARM supporting services.
-
-`tei` computes Qwen/Qwen3-Embedding-0.6B. A second model, bge-m3, is configured too, but its TEI (`tei-bge`) starts only with `docker compose up -d --scale tei-bge=1 tei-bge`: until then Admin shows its endpoint as unreachable.
+The overlay runs these `:local` images without pulling replacements, and native ARM supporting services. Rebuild and reload them after checking out another release.
 
 ## Start and sign in
-
-Check that ports 3380, 8380 and 5439 are free. If you already run Ferret, use a separate checkout, Compose project, volumes and port overrides instead of seeding your existing index.
 
 ```sh
 docker compose up -d
@@ -42,12 +56,16 @@ docker compose ps
 docker compose logs -f server tei
 ```
 
-Open <http://127.0.0.1:3380>. Sign in as `admin` with `ferret-development`. On an empty database the server bootstraps this admin; changing the environment password does not reset an existing account. The proxy routes browser requests to the frontend and server. Port 8380 is the direct server API, not the web app.
+`tei` computes Qwen/Qwen3-Embedding-0.6B. A second model, bge-m3, is configured too, but its TEI (`tei-bge`) starts only with `docker compose up -d --scale tei-bge=1 tei-bge`: until then Admin shows its endpoint as unreachable. A healthy database does not mean the embedding model is ready.
+
+Open <http://127.0.0.1:3380> and sign in as `admin` with the bootstrap password (`grep FERRET_BOOTSTRAP_PASSWORD .env`). On an empty database the server creates this admin; changing the password in `.env` later does not reset an existing account. The proxy routes browser and API requests to the frontend and server; nothing else is published. To reach ferret from other machines, put a TLS-terminating reverse proxy in front of port 3380: sessions only work over HTTPS outside localhost.
 
 ## Seed and find a known document
 
+Demo data belongs in a disposable deployment, not the index you keep:
+
 ```sh
-scripts/demo-seed.sh
+FERRET_URL=http://127.0.0.1:3380 FERRET_PASSWORD="$(sed -n 's/^FERRET_BOOTSTRAP_PASSWORD=//p' .env)" scripts/demo-seed.sh
 ```
 
 The script signs in, creates a temporary ingestion key for `demo`, puts every JSON document in `docker/demo`, revokes the key, and creates a git connection named **ferret docs** at source `ferret`. Re-running updates the sample documents and skips an existing connection at that source. Expected per-file outcomes are `created` on a fresh index, and `unchanged` when nothing changed.
@@ -74,14 +92,18 @@ Open **Activity**, select this connection's run, and inspect status, log and put
 
 After the run succeeds, search `discovery` in keyword mode and filter to source `ferret`. Find the repository README and use **Open in origin** (the external-link icon next to the title) to open GitHub at the indexed commit. The title opens Ferret's local viewer. Confirm the origin URL contains `/blob/<commit>/README.md`, not a fabricated local path. The [git guide](plugins/git.md) explains private repositories and custom origins.
 
+## Update and stop
+
+To update, check out the new release, set `FERRET_IMAGE_TAG` in `.env` to it (on ARM, rebuild and reload the images), then `docker compose pull` (x64) and `docker compose up -d`. The server migrates the database on start; back it up first ([backups](operations.md#backups-and-restore-responsibilities)).
+
+`docker compose stop` stops the deployment. Its named volumes keep the database and model cache. Removing the database volume deletes your index and users; never run volume-removal commands against a project you intend to keep.
+
 ## Next steps
 
 - [Connections](connections.md) and the individual plugin guides explain how to connect your own data with minimal origin credentials.
 - [HTTP ingestion](ingestion.md) provides a complete write and reconciliation example.
 - [MCP](api/mcp.md) connects an agent with a source-scoped search key.
-- [Kubernetes deployment](kubernetes.md) and the [Helm chart](../charts/ferret/README.md) replace the insecure local configuration.
-- [Development](development.md) covers host tooling and tests.
+- [Kubernetes deployment](kubernetes.md) and the [Helm chart](../charts/ferret/README.md) cover clusters.
+- [Development](development.md) covers the dev stack, host tooling and tests.
 
-Stop this development project with `docker compose stop`. Its named volumes retain the database and model cache. Removing the database volume deletes your index and users; never run volume-removal commands against a project you intend to keep.
-
-Implementation: [Compose](../docker-compose.yml), [seed script](../scripts/demo-seed.sh), [sample message](../docker/demo/chat-harz-4.json), [proxy routing](../docker/traefik-dynamic.yml).
+Implementation: [Compose](../docker-compose.yml), [ARM overlay](../docker-compose.arm.yml), [server configuration](../docker/ferret.yaml), [seed script](../scripts/demo-seed.sh), [sample message](../docker/demo/chat-harz-4.json), [proxy routing](../docker/traefik-dynamic.yml).

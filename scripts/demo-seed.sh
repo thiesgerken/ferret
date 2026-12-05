@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Fills the compose dev setup with demo data: the documents in docker/demo, a git connection to
-# ferret's own docs and, with CARAPACE_KNOWLEDGE_DIR set, a carapace connection to the repository
-# docker-compose.demo.yml mounts. Re-running it updates the documents and skips existing
-# connections.
+# Fills a ferret with demo data: the documents in docker/demo, a git connection to ferret's own
+# docs and, with CARAPACE_KNOWLEDGE_DIR set, a carapace connection to that local repository. The
+# target is the dev shell's stack unless FERRET_URL names another. Re-running it updates the
+# documents and skips existing connections.
 set -euo pipefail
 
-url=${FERRET_URL:-http://127.0.0.1:3380}
+url=${FERRET_URL:-http://127.0.0.1:${FERRET_DEV_FRONTEND_PORT:?set FERRET_URL, or run inside the dev shell}}
 demo=$(cd "$(dirname "$0")/../docker/demo" && pwd)
 
 # The session cookie is `Secure`, which curl's cookie jar won't send over plain http. The retries
@@ -68,6 +68,9 @@ connect git ferret "ferret docs" book-open '{
   "include": ["README.md", "docs/**"],
   "url_template": "https://github.com/thiesgerken/ferret/blob/{commit}/{path}"
 }'
+# The worker reads the repository from the host's file system, so this works only with the dev
+# stack and FERRET_GIT_PROTOCOLS=https:file in its .env. The UI link points at carapace's dev stack 0.
 if [[ -n ${CARAPACE_KNOWLEDGE_DIR:-} ]]; then
-  connect carapace carapace carapace brain '{"remote": "file:///demo/carapace", "carapace_url": "http://127.0.0.1:3001"}'
+  connect carapace carapace carapace brain "$(jq -n --arg remote "file://$CARAPACE_KNOWLEDGE_DIR" \
+    '{$remote, carapace_url: "http://127.0.0.1:7500"}')"
 fi

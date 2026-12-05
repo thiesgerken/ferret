@@ -1,6 +1,6 @@
 # Deploy and connect Kubernetes
 
-Use the Helm chart for a real deployment, not the development Compose credentials. This walkthrough covers the operational decisions around install, network/storage and verification. The [chart README](../charts/ferret/README.md) owns chart-specific install/secret behavior, and [values.yaml](../charts/ferret/values.yaml) owns the full values reference.
+Use the Helm chart to deploy on a cluster; the [quickstart](quickstart.md) covers a single host with Compose. This walkthrough covers the operational decisions around install, network/storage and verification. The [chart README](../charts/ferret/README.md) owns chart-specific install/secret behavior, and [values.yaml](../charts/ferret/values.yaml) owns the full values reference.
 
 ## Prepare infrastructure
 
