@@ -526,14 +526,15 @@ mod tests {
             content,
         };
         let text = |body: &str| json!({"msgtype": "m.text", "body": body});
-        let edit = |body: &str| {
+        let edit_of = |original: &str, body: &str| {
             json!({
                 "msgtype": "m.text",
                 "body": format!("* {body}"),
                 "m.new_content": {"msgtype": "m.text", "body": body},
-                "m.relates_to": {"rel_type": "m.replace", "event_id": "$original"},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": original},
             })
         };
+        let edit = |body: &str| edit_of("$original", body);
         let events = [
             event("$original", ME, 1_000, text("Original")),
             event("$next", "@alice:example.org", 2_000, text("Next")),
@@ -550,6 +551,16 @@ mod tests {
             ),
             // A redacted edit no longer counts.
             event("$e", ME, 5_000, json!({})),
+            // An edit of an edit is no edit at all.
+            event("$f", ME, 6_000, edit_of("$b", "Edit of an edit")),
+            // A redacted message stays gone, edits or not.
+            event("$deleted", ME, 7_000, json!({})),
+            event(
+                "$g",
+                ME,
+                8_000,
+                edit_of("$deleted", "Edit of a deleted message"),
+            ),
         ];
         let messages = messages(&room, ME, &events);
         let shown: Vec<_> = messages
