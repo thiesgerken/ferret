@@ -77,7 +77,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         "files": "markdown, skills/ apart",
         "sessions": "summary and own turns in one thread",
         "titles": git::TITLES,
-        "turn_meta": "session, its title, start and origin, models",
+        "turn_meta": "session, session_title, session_started, session_origin, models",
     });
     let stats = match repository.changes(&indexing).await? {
         Ok(changes) => repository.apply(changes).await?,
@@ -467,7 +467,7 @@ fn turn_documents(archive: &Archive, target: &Target) -> Vec<DocumentPut> {
     meta.insert("session".to_owned(), json!(session.session_id));
     meta.insert("session_title".to_owned(), json!(session.title));
     meta.insert("session_started".to_owned(), json!(session.created_at));
-    meta.insert("origin".to_owned(), json!(session.origin));
+    meta.insert("session_origin".to_owned(), json!(session.origin));
     meta.insert("models".to_owned(), json!(models));
     let url = target.url("/", "session", &session.session_id);
     let mut documents: Vec<DocumentPut> = Vec::new();
@@ -748,7 +748,7 @@ mod tests {
                 "session": "s-trip",
                 "session_title": "Weekend trip",
                 "session_started": "2026-09-06T17:57:00Z",
-                "origin": "user",
+                "session_origin": "user",
                 "models": ["anthropic:claude-sonnet-4-5", "openai:gpt-5"],
             })
         );
@@ -767,7 +767,7 @@ mod tests {
                 "session": "s-backup",
                 "session_title": "Nightly backup check",
                 "session_started": "2026-09-07T03:00:00Z",
-                "origin": "job",
+                "session_origin": "job",
                 "models": ["anthropic:claude-sonnet-4-5"],
             })
         );

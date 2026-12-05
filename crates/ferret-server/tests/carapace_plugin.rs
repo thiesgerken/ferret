@@ -166,8 +166,9 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
 
     assert_eq!(latest_run(&server, &cookie).await["status"], "SUCCEEDED");
     // Two session summaries with 4 + 1 distinct facts, the trip's three turns and the backup
-    // check's one, a week and a month, the mirror's README and the skill. The per-category facts files repeat the session facts and
-    // stay out, so do the skill's lockfile and other files than Markdown.
+    // check's one, a week and a month, the mirror's README and the skill. The per-category facts
+    // files repeat the session facts and stay out, so do the skill's lockfile and other files than
+    // Markdown.
     assert_eq!(
         documents_per_source(&pool).await,
         BTreeMap::from([
@@ -196,7 +197,7 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
     // Either schema version's turns name the session's origin the same way.
     assert_eq!(
         sqlx::query_as::<_, (String, Value)>(
-            "select external_id, meta -> 'origin' from documents
+            "select external_id, meta -> 'session_origin' from documents
              where external_id in ('turn:s-trip:1', 'turn:s-backup:0') order by external_id",
         )
         .fetch_all(&pool)

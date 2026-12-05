@@ -129,8 +129,8 @@ change its rendering freely.
 
 - Fact `meta`: `category`, `subject`, `source_kind`, `confidence`, `durability`, `valid_until`,
   `session_id`. Summary `meta`: `week_key`, `month_key`,
-  `provenance`. Turn `meta`: `session`, `session_title`, `session_started`, `origin`
-  (who started the session in carapace's terms, `user` or `job`), `models` (the session's). Digest
+  `provenance`. Turn `meta`: `session`, `session_title`, `session_started`,
+  `session_origin` (who started the session, `user` or `job`), `models` (the session's). Digest
   `meta`: `level`, `period_key`, `provenance`.
 - A session's summary and turns share the source and the thread (`session_id`), since hits collapse
   per source and thread. Each turn's `parent` is the turn before it; the summary has none.
@@ -174,8 +174,8 @@ change its rendering freely.
 session's whole event history: `schema_version`, `session` (`session_id`, `title`, `created_at`,
 ...) and `history`, whose list index is an event's `seq`. Version 1 names the session's
 `channel_type` (`cli`, `web`, `job`, ...), version 2 its `origin` (`user` or `job`) and `job_id`.
-The plugin reads both as an origin, a version 1 `job` channel as `job` and any other as `user`
-(carapace's own migration), and ignores `job_id`, which version 1 lacks. An archive is rewritten
+The plugin reads both as the turn meta's `session_origin`, a version 1 `job` channel as `job` and
+any other as `user` (carapace's own migration), and ignores `job_id`, which version 1 lacks. An archive is rewritten
 only when its session is committed again, so both versions stay in a repository. The plugin finds
 them by file name, like carapace does, since `path_prefix` is configurable. It renders one document
 per turn, after [ferret-ingest-agents](https://github.com/jkuball/ferret-ingest-agents)' default
