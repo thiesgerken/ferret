@@ -13,8 +13,8 @@ pub struct Event {
     pub content: Value,
 }
 
-/// A message event as segments see it. New messages and skipped kinds only add to a room's
-/// timeline; edits and redactions change what segments already show.
+/// A message event as segments see it. New messages and skipped messages only add to a room's
+/// timeline; edits change what segments already show.
 #[derive(Debug, PartialEq)]
 pub enum Classified<'a> {
     /// A message segments show.
@@ -24,10 +24,9 @@ pub enum Classified<'a> {
         original: &'a str,
         content: Content<'a>,
     },
-    /// A message whose content was redacted. A redacted edit is one too: redaction strips the
+    /// A message segments skip: a kind they don't show, such as a location, or a redacted
+    /// message, whose content is gone. A redacted edit is one too, because redaction strips the
     /// relation to its original.
-    Redacted,
-    /// A message kind segments skip, such as a location.
     Skipped,
 }
 
@@ -39,9 +38,6 @@ pub struct Content<'a> {
 }
 
 pub fn classify(content: &Value) -> Classified<'_> {
-    if content.as_object().is_none_or(|content| content.is_empty()) {
-        return Classified::Redacted;
-    }
     let relation = &content["m.relates_to"];
     if relation["rel_type"] == "m.replace" {
         return match (
@@ -79,6 +75,7 @@ fn message_content(content: &Value) -> Option<Content<'_>> {
         // mautrix bridges mark voice messages with MSC3245's flag.
         "m.audio" if content["org.matrix.msc3245.voice"].is_object() => "voice note",
         "m.audio" => "audio",
+        // Including no msgtype at all: a redacted message.
         _ => return None,
     };
     // Since Matrix 1.10, a `filename` that differs from the body makes the body a caption.
@@ -181,6 +178,15 @@ mod tests {
             (attachment.kind, attachment.filename, attachment.caption),
             (Some("voice note"), Some("voice.ogg"), None)
         );
+        let audio = json!({"msgtype": "m.audio", "body": "song.mp3"});
+        let Classified::Message(Content {
+            attachment: Some(attachment),
+            ..
+        }) = classify(&audio)
+        else {
+            panic!("an attachment");
+        };
+        assert_eq!(attachment.kind, Some("audio"));
     }
 
     #[test]
@@ -204,9 +210,9 @@ mod tests {
     }
 
     #[test]
-    fn redacted_and_unknown_messages_are_told_apart() {
-        assert_eq!(classify(&json!({})), Classified::Redacted);
+    fn redacted_and_unknown_messages_are_skipped() {
         for skipped in [
+            json!({}),
             json!({"msgtype": "m.location", "body": "Here", "geo_uri": "geo:0,0"}),
             json!({"msgtype": "m.text", "body": "  "}),
             json!({"msgtype": "m.text", "body": "* x", "m.relates_to": {"rel_type": "m.replace"}}),
