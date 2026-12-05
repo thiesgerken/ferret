@@ -34,8 +34,9 @@ const CURSOR_VERSION: u32 = 1;
 const HEAD_FILTER: &str =
     r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
 /// A `/sync` filter that keeps each room's part of the response small: it only has to tell
-/// which rooms changed, never what they contain.
-const CHANGES_FILTER: &str = r#"{"room":{"timeline":{"limit":1},"state":{"lazy_load_members":true},"ephemeral":{"types":[]},"account_data":{"types":[]}},"presence":{"types":[]},"account_data":{"types":[]}}"#;
+/// which rooms changed, never what they contain. Left rooms are left out by default, but a leave
+/// is a change.
+const CHANGES_FILTER: &str = r#"{"room":{"include_leave":true,"timeline":{"limit":1},"state":{"lazy_load_members":true},"ephemeral":{"types":[]},"account_data":{"types":[]}},"presence":{"types":[]},"account_data":{"types":[]}}"#;
 /// Events per `/messages` page; homeservers cap it lower if they want.
 const PAGE_EVENTS: &str = "1000";
 /// The sub-source of rooms without a bridge.
@@ -500,9 +501,10 @@ fn messages<'a>(room: &Room, account: &str, events: &'a [Event]) -> Vec<chat::Me
         .collect()
 }
 
-/// Whether a `/sync` response rejects its `since` token. Only one with a token can: the full
-/// reconciliation's `/sync` without one fails the run on any error, so a client error never
-/// restarts it twice.
+/// Whether a `/sync` response rejects its `since` token. Only one with a token can: a full
+/// reconciliation's first `/sync` has none and fails the run on any error. Its drain's `/sync`
+/// has one, and a rejection there fails the run because the shared reconciliation restarts only
+/// once, so a client error never loops.
 fn rejects_token(with_since: bool, status: StatusCode) -> bool {
     with_since
         && status.is_client_error()
@@ -639,7 +641,7 @@ mod tests {
     fn only_a_sync_from_a_token_can_reject_it() {
         assert!(rejects_token(true, StatusCode::BAD_REQUEST));
         assert!(rejects_token(true, StatusCode::NOT_FOUND));
-        // A full reconciliation's sync fails the run instead of restarting it once more.
+        // A full reconciliation's first sync fails the run instead of restarting it.
         assert!(!rejects_token(false, StatusCode::BAD_REQUEST));
         for status in [
             StatusCode::UNAUTHORIZED,
