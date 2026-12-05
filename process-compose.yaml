@@ -30,6 +30,18 @@ processes:
   tuwunel:
     command: bash scripts/services/tuwunel.sh .dev-stack/tuwunel ${FERRET_DEV_MATRIX_PORT}
 
+  # Qwen3-Embedding-0.6B with llama.cpp (Metal on macOS), flags as in docs/embeddings.md. Idle when .env
+  # names an endpoint of its own.
+  embeddings:
+    command: |
+      if [ -n "$${FERRET_DEV_EMBEDDING_URL:-}" ]; then
+        echo "The stack uses $$FERRET_DEV_EMBEDDING_URL from .env."
+        exit 0
+      fi
+      exec llama-server -m "$$FERRET_DEV_EMBEDDING_GGUF" --embedding --pooling last \
+        --ctx-size 8192 --parallel 2 --batch-size 4096 --ubatch-size 4096 \
+        --host 127.0.0.1 --port ${FERRET_DEV_EMBEDDING_PORT}
+
   # No hot reload: restart the process after a change (it rebuilds first).
   server:
     command: |
@@ -44,8 +56,9 @@ processes:
             query_prefix: "Instruct: Given a search query, retrieve relevant passages from personal notes, documents and chats\nQuery: "
             min_similarity: 0.42
             embedding_api:
-              url: http://127.0.0.1:${FERRET_DEV_EMBEDDING_PORT}/v1
-              model: Qwen/Qwen3-Embedding-0.6B
+              url: $${FERRET_DEV_EMBEDDING_URL:-http://127.0.0.1:${FERRET_DEV_EMBEDDING_PORT}/v1}
+              model: $${FERRET_DEV_EMBEDDING_MODEL:-Qwen/Qwen3-Embedding-0.6B}
+              $${FERRET_DEV_EMBEDDING_TOKEN:+token_env: FERRET_DEV_EMBEDDING_TOKEN}
       EOF
       exec target/debug/ferret
     environment:

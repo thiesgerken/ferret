@@ -85,7 +85,7 @@ This is separate from Explore and changes neither Ferret's schema nor its deploy
 
 ## Dev stack
 
-`process-compose up` in the dev shell runs a complete stack from the checkout: PostgreSQL with `pg_search` and `pgvector`, Dovecot and tuwunel from the dev shell, the server and the plugin worker built from the source, and the frontend's dev server. The UI is at `http://localhost:<frontend port>`; sign in as `admin` with `ferret-development`. State lives in `.dev-stack` (database, mail, homeserver, generated server config); stop the stack and delete it to start over. To load the demo data into a running stack, run `process-compose process start demo`.
+`process-compose up` in the dev shell runs a complete stack from the checkout: PostgreSQL with `pg_search` and `pgvector`, Dovecot, the tuwunel Matrix homeserver, Qwen3-Embedding-0.6B with llama.cpp's `llama-server` (Metal on macOS; the dev shell pins the model, so nothing downloads at runtime), the server and the plugin worker built from the source, and the frontend's dev server. `FERRET_DEV_EMBEDDING_URL` in `.env` replaces the local model with an endpoint serving the same model (see `.env.example`). The UI is at `http://localhost:<frontend port>`; sign in as `admin` with `ferret-development`. State lives in `.dev-stack` (database, mail, homeserver, generated server config); stop the stack and delete it to start over (on macOS, also the database volume, see below). To load the demo data into a running stack, run `process-compose process start demo`.
 
 Several stacks run side by side, one per checkout or worktree. `FERRET_DEV_STACK` in the checkout's `.env` (see `.env.example`) selects the stack's number: 0 for the main checkout (the default), 1 to 9 for worktrees. The dev shell reads only that key from `.env` and exports the stack's ports from `7600 + 10·N`:
 
@@ -97,10 +97,12 @@ Several stacks run side by side, one per checkout or worktree. `FERRET_DEV_STACK
 | +3 | PostgreSQL (`FERRET_DEV_POSTGRES_PORT`), user `ferret` without password, database `ferret` |
 | +4 | Dovecot (`FERRET_DEV_IMAP_PORT`): plain IMAP, any user name, password `pass` |
 | +5 | tuwunel (`FERRET_DEV_MATRIX_PORT`): registration token `ferret-test` |
-| +6 | embedding endpoint (`FERRET_DEV_EMBEDDING_PORT`) |
+| +6 | llama.cpp's embedding endpoint (`FERRET_DEV_EMBEDDING_PORT`) |
 | +8 | process-compose's API (`PC_PORT_NUM`), which `process-compose attach` and `down` use |
 
-After changing `.env`, re-enter the dev shell (direnv does it on its own). nixpkgs marks tuwunel broken on macOS, so there the stack runs it in a Docker container named after the checkout (`FERRET_DEV_INSTANCE`); Linux needs no Docker.
+After changing `.env`, re-enter the dev shell (direnv does it on its own).
+
+On Linux everything runs natively from the dev shell, without Docker. On macOS, nix has no `pg_search` and marks tuwunel broken, so the stack runs ParadeDB's image and tuwunel's in Docker, named after the checkout (`FERRET_DEV_INSTANCE`, e.g. `ferret-dev-ferret-postgres`); everything else stays native. The database lives in the Docker volume `<instance>-postgres` instead of `.dev-stack`, Matrix rooms only in the container. Before starting a container, a stack removes only the leftover container of its own name.
 
 The processes don't reload: restart `server` or `plugins` in process-compose after a change, which rebuilds first. The frontend's dev server reloads by itself and proxies API requests to the stack's server (`FERRET_SERVER_URL`).
 

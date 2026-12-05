@@ -54,6 +54,11 @@
             inherit system;
             overlays = [ rust-overlay.overlays.default ];
           };
+          # The dev stack's local embedding model, the weights TEI serves for Qwen3-Embedding-0.6B.
+          embeddingModel = pkgs.fetchurl {
+            url = "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-f16.gguf";
+            hash = "sha256-Qhon5Y0WVHjMesuYSmiMKqQUBJaLAgPnzXQ+zkTFQ0A=";
+          };
           postgres = pkgs.postgresql_18.withPackages (ps: [
             (import ./nix/pg-search.nix { inherit pkgs; })
             ps.pgvector
@@ -94,6 +99,7 @@
         {
           inherit
             pkgs
+            embeddingModel
             postgres
             rust
             tools
@@ -176,7 +182,7 @@
       devShells = forSystems (
         system:
         let
-          inherit (project.${system}) pkgs postgres rust tools;
+          inherit (project.${system}) pkgs embeddingModel postgres rust tools;
           linux = linuxFor system;
         in
         {
@@ -193,11 +199,29 @@
               pkgs.skopeo
               tools.sqlx
               pkgs.process-compose
-              postgres
               pkgs.dovecot
+              # ponytail: its quantization snapshot test fails on macOS, so nixpkgs caches no build
+              # there and the check would stop ours, which compiles it locally once. Drop the
+              # override once the test passes again.
+              (
+                if pkgs.stdenv.hostPlatform.isDarwin then
+                  pkgs.llama-cpp.overrideAttrs { doCheck = false; }
+                else
+                  pkgs.llama-cpp
+              )
             ]
-            # nixpkgs marks tuwunel broken on macOS; the stack runs it in a container there.
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.matrix-tuwunel ];
+            # nix has no pg_search for macOS and marks tuwunel broken there, so macOS stacks run
+            # both in containers (scripts/services) and need only PostgreSQL's client tools.
+            ++ (
+              if pkgs.stdenv.hostPlatform.isLinux then
+                [
+                  postgres
+                  pkgs.matrix-tuwunel
+                ]
+              else
+                [ pkgs.postgresql_18 ]
+            );
+            FERRET_DEV_EMBEDDING_GGUF = embeddingModel;
             # The process-compose dev stack's ports (docs/development.md#dev-stack), and the test
             # services' addresses for `cargo test`. Only the FERRET_DEV_STACK key of .env is read,
             # never the whole file, so the shell gets no secrets.
