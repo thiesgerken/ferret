@@ -1,10 +1,6 @@
 {
   "version": "0.26.6",
   "platforms": {
-    "aarch64-darwin": {
-      "asset": "pg_search@18--0.26.6.arm64_tahoe.pkg",
-      "hash": "sha256-OGoxsVkYJu06O/Pq/Qo0MmXZJOrNCeuBTHwPTp3Ew9w="
-    },
     "aarch64-linux": {
       "asset": "postgresql-18-pg-search_0.26.6-1PARADEDB-bookworm_arm64.deb",
       "hash": "sha256-h3Rb7ZSLIgEdleBmlpndnTmKo2shkp3KjjSrGBed3/0="
