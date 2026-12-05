@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.41.2 (2026-12-05)
+
+### ⬆️ Upgrade dependencies
+
+- chore(nix): move to the nixos-26.11 channel
+
 ## v0.41.1 (2026-12-05)
 
 ### ⬆️ Upgrade dependencies
