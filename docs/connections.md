@@ -10,9 +10,11 @@ Use a root such as `notes/work` or `mail/personal`: nonempty slash-separated seg
 
 A user's connection roots cannot overlap. Creation also rejects documents already below the new root. Ordinary API keys cannot write inside a connection's root, or start a sweep above it. This prevents another writer's sweep from deleting plugin-owned documents. Users have separate namespaces.
 
-Use the appropriate setup guide: [files](plugins/files.md), [git](plugins/git.md), [Gitea](plugins/gitea.md), [Home Assistant](plugins/homeassistant.md), [Paperless](plugins/paperless.md), [carapace](plugins/carapace.md), [IMAP](plugins/imap.md), [AFFiNE](plugins/affine.md), [Vikunja](plugins/vikunja.md), [Karakeep](plugins/karakeep.md), [Mealie](plugins/mealie.md), [Moneta](plugins/moneta.md). Examples there are plugin configuration objects, not entire connection requests. In the UI enter their fields individually. A source is not an origin credential or remote folder.
+Use the appropriate setup guide: [files](plugins/files.md), [git](plugins/git.md), [Gitea](plugins/gitea.md), [Home Assistant](plugins/homeassistant.md), [Paperless](plugins/paperless.md), [carapace](plugins/carapace.md), [IMAP](plugins/imap.md), [AFFiNE](plugins/affine.md), [Vikunja](plugins/vikunja.md), [Karakeep](plugins/karakeep.md), [Mealie](plugins/mealie.md), [Moneta](plugins/moneta.md), [Matrix](plugins/matrix.md). Examples there are plugin configuration objects, not entire connection requests. In the UI enter their fields individually. A source is not an origin credential or remote folder.
 
 [WhatsApp archive](plugins/whatsapp.md) and [Signal chat archive](plugins/signal.md) connections use a separate read-only chat archive API. Their required `expected_store_id` configuration pins the authenticated archive identity before ingestion and survives disposable cursor resets. Explicitly editing that pin authorizes full reconciliation against a replacement archive and may remove previously indexed source content.
+
+[Matrix](plugins/matrix.md) connections pin the account the same way: their required `expected_user_id` must match what the homeserver's `/whoami` returns for the access token, before a run starts and before every sweep, so a token of another account fails the run instead of sweeping the source.
 
 ## Schedule and run lifecycle
 

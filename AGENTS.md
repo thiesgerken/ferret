@@ -30,13 +30,14 @@ Every PR must assess whether the maintained documentation (not `docs/conception/
   Exact commands and image smoke instructions are in `docs/development.md`.
 - Host iteration inside `nix develop`:
   - Start only the database (for tests and `cargo run`): `docker compose up -d paradedb`, plus
-    `docker compose up -d --scale dovecot=1 dovecot` for the IMAP plugin's tests.
+    `docker compose up -d --scale dovecot=1 dovecot` for the IMAP plugin's tests and
+    `docker compose up -d --scale tuwunel=1 tuwunel` for the Matrix plugin's.
   - Build: `cargo build --workspace`.
   - Run the server on the host: `FERRET_DATABASE_URL=postgres://ferret:ferret@localhost:5439/ferret FERRET_CONFIG_FILE=<config.yaml> FERRET_SESSION_SECRET=<32+ bytes> FERRET_WORKER_SECRET=<32+ bytes> FERRET_CONFIG_KEY=<base64 of 32 bytes> FERRET_BOOTSTRAP_PASSWORD=<16+ chars> cargo run -p ferret-server`.
     The config file's endpoint URLs must be reachable from the host (compose's `docker/ferret.yaml`
     uses `http://tei:80/v1` and `http://tei-bge:80/v1`, which only work inside compose). `tei-bge`
     (bge-m3) is scaled to 0: `docker compose up -d --scale tei-bge=1 tei-bge` starts it.
-  - Test: `cargo test --workspace` (needs the Compose ParadeDB/Dovecot, see Testing).
+  - Test: `cargo test --workspace` (needs the Compose ParadeDB/Dovecot/tuwunel, see Testing).
   - Lint: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
   - Frontend: `npm --prefix frontend ci`, then `npm --prefix frontend run dev`.
 - Regenerate the GraphQL schema for the frontend: `cargo run -p ferret-server -- schema > frontend/schema.graphql`.
@@ -63,13 +64,13 @@ docker-compose.yml   development only, the deployment is the Helm chart
 ## Testing
 
 - Nix runs the complete workspace suite against isolated PostgreSQL 18 with `pg_search` and
-  `pgvector`, plus disposable Dovecot. No Compose services or personal data are needed.
+  `pgvector`, plus disposable Dovecot and tuwunel. No Compose services or personal data are needed.
 - Server tests are black-box HTTP tests against the real database; `#[sqlx::test(migrations = false)]`
   gives each test a database migrated by server startup.
 - Queries use checked sqlx macros (ADR 0005), except QueryBuilder-based search. Builds use `.sqlx/`
   offline metadata.
 - Plugin parsers use fixtures; frontend tests use `node --test`.
-- Focused host tests are a convenience: start Compose ParadeDB/Dovecot and use
+- Focused host tests are a convenience: start Compose ParadeDB/Dovecot/tuwunel and use
   `cargo test --workspace --locked`. `.cargo/config.toml` supplies non-forced service defaults.
   Linux mounted-files tests also require an empty disposable mount at `FERRET_TEST_FILES_ROOT`.
 
