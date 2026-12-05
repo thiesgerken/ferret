@@ -340,7 +340,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    fn allows(&self, id: &str) -> bool {
+    pub fn allows(&self, id: &str) -> bool {
         !self.block_chats.contains(id)
             && (self.allow_chats.is_empty() || self.allow_chats.contains(id))
     }
