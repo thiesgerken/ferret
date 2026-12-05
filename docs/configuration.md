@@ -85,11 +85,12 @@ Unknown fields are rejected at every defined config struct. Ids differing only b
 | worker | `HOSTNAME` | informational worker name, otherwise `ferret-plugins` |
 | worker | `RUST_LOG` | optional JSON tracing filter; async-imap command tracing is forcibly off to avoid password disclosure |
 | frontend dev | `FERRET_SERVER_URL` | required by `next dev`: the server its proxy forwards to; the dev stack sets it |
+| Compose | `FERRET_DATABASE_PASSWORD` | required; ParadeDB creates its `ferret` user with it on the first start (`POSTGRES_PASSWORD`), and the server connects with it (`PGPASSWORD`). Changing it later needs the same change inside the database |
+| Compose | `FERRET_SESSION_SECRET`, `FERRET_WORKER_SECRET`, `FERRET_CONFIG_KEY`, `FERRET_BOOTSTRAP_PASSWORD` | the server variables above, required except the bootstrap password; the [quickstart](quickstart.md#generate-the-secrets) generates them |
 | Compose | `FERRET_IMAGE_TAG` | matching published server/worker/frontend tag, defaults to `latest` (x64 only) |
 | Compose | `TEI_IMAGE` | optional upstream TEI image override; the ARM overlay explicitly selects native ARM TEI instead |
 | demo seed | `FERRET_URL`, `FERRET_PASSWORD`, `CARAPACE_KNOWLEDGE_DIR` | target, defaulting to the dev shell's stack; admin password, defaulting to the dev stack's; optional local carapace repository (dev stack only) |
-| demo overlay | `CARAPACE_KNOWLEDGE_DIR` | local repository path to mount for carapace demonstration |
-| tests | `DATABASE_URL`, `FERRET_TEST_IMAP` | override host test-service defaults in .cargo/config.toml |
+| tests | `DATABASE_URL`, `FERRET_TEST_IMAP`, `FERRET_TEST_MATRIX` | the test services; the dev shell exports its stack's, overriding stack 0's defaults in .cargo/config.toml |
 | tests | `FERRET_TEST_EMBEDDING_TOKEN` | the token a test endpoint's `token_env` names, from .cargo/config.toml |
 | tests | `RUST_TEST_THREADS` | repository defaults to 6 to bound concurrent test database/pool pressure |
 | build | `SQLX_OFFLINE` | repository defaults true for checked metadata, not a runtime server configuration |
