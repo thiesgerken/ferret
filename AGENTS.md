@@ -81,8 +81,9 @@ runtime images. `publish-pr.yml` publishes verified PR images/charts with `pr<N>
 `release.yml` releases every push to `main` with Presswerk (declared in the flake's
 `presswerk.default`): the push run prepares and pushes the release commit, verifies it with
 `nix-verify.yml` and publishes tag, images, chart and GitHub Release from Cachix. Dispatching
-the workflow with a release commit as `candidate` repeats verification and publication. Publishing tools run from trusted refs; untrusted PRs do not receive
-publishing credentials or write the trusted cache.
+the workflow with a release commit as `candidate` repeats verification and publication.
+Publishing tools run from trusted refs; untrusted PRs do not receive publishing credentials or
+write the trusted cache.
 
 ## Conventions
 
