@@ -1,18 +1,21 @@
-# Use with docker-compose.yml and docker-compose.local.yml for native ARM images.
+# Apple Silicon and other ARM hosts (docs/quickstart.md): ferret publishes x64 images only, so this
+# overlay runs native ARM images built with Nix and loaded first, and native supporting services.
 services:
   server:
+    image: ferret:local
+    pull_policy: never
     platform: linux/arm64
   plugins:
+    image: ferret-plugins:local
+    pull_policy: never
     platform: linux/arm64
   frontend:
+    image: ferret-frontend:local
+    pull_policy: never
     platform: linux/arm64
   paradedb:
     platform: linux/arm64
   proxy:
-    platform: linux/arm64
-  dovecot:
-    platform: linux/arm64
-  tuwunel:
     platform: linux/arm64
   tei:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.9.4@sha256:798cd7615e060a72ccbdf19aa0ada52289c6a0147490195bafaece6ce04d70f1

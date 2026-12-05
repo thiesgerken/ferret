@@ -54,6 +54,11 @@
             inherit system;
             overlays = [ rust-overlay.overlays.default ];
           };
+          # The dev stack's local embedding model, the weights TEI serves for Qwen3-Embedding-0.6B.
+          embeddingModel = pkgs.fetchurl {
+            url = "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-f16.gguf";
+            hash = "sha256-Qhon5Y0WVHjMesuYSmiMKqQUBJaLAgPnzXQ+zkTFQ0A=";
+          };
           postgres = pkgs.postgresql_18.withPackages (ps: [
             (import ./nix/pg-search.nix { inherit pkgs; })
             ps.pgvector
@@ -94,6 +99,8 @@
         {
           inherit
             pkgs
+            embeddingModel
+            postgres
             rust
             tools
             backend
@@ -175,7 +182,7 @@
       devShells = forSystems (
         system:
         let
-          inherit (project.${system}) pkgs rust tools;
+          inherit (project.${system}) pkgs embeddingModel postgres rust tools;
           linux = linuxFor system;
         in
         {
@@ -191,11 +198,59 @@
               pkgs.kubernetes-helm
               pkgs.skopeo
               tools.sqlx
-            ];
+              pkgs.process-compose
+              pkgs.dovecot
+              # ponytail: its quantization snapshot test fails on macOS, so nixpkgs caches no build
+              # there and the check would stop ours, which compiles it locally once. Drop the
+              # override once the test passes again.
+              (
+                if pkgs.stdenv.hostPlatform.isDarwin then
+                  pkgs.llama-cpp.overrideAttrs { doCheck = false; }
+                else
+                  pkgs.llama-cpp
+              )
+            ]
+            # nix has no pg_search for macOS and marks tuwunel broken there, so macOS stacks run
+            # both in containers (scripts/services) and need only PostgreSQL's client tools.
+            ++ (
+              if pkgs.stdenv.hostPlatform.isLinux then
+                [
+                  postgres
+                  pkgs.matrix-tuwunel
+                ]
+              else
+                [ pkgs.postgresql_18 ]
+            );
+            FERRET_DEV_EMBEDDING_GGUF = embeddingModel;
+            # The process-compose dev stack's ports (docs/development.md#dev-stack), and the test
+            # services' addresses for `cargo test`. Only the FERRET_DEV_STACK key of .env is read,
+            # never the whole file, so the shell gets no secrets.
             shellHook = ''
-              printf '🦦 \033[1m\033[38;2;243;156;18mf\033[38;2;233;136;23me\033[38;2;223;116;28mr\033[38;2;212;97;33mr\033[38;2;202;77;38me\033[38;2;192;57;43mt\033[0m  \033[2m%s\033[0m\n' 'Rust ${rust.version} · node ${tools.nodejs.version} · 📖 docs/development.md#tests-and-checks'
-              printf '  \033[32m%s\033[0m \033[2m·\033[0m \033[32m%s\033[0m\n' 'cargo clippy --workspace --all-targets' 'cargo test --workspace (Compose: paradedb + dovecot)'
-              printf '  \033[32m%s\033[0m \033[2m·\033[0m \033[32m%s\033[0m\n' 'npm --prefix frontend run dev' 'nix build .#checks.${linux}.<check>'
+              ferret_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+              ferret_stack=$(sed -n 's/^FERRET_DEV_STACK=//p' "$ferret_root/.env" 2>/dev/null | tail -n 1)
+              ferret_stack=''${ferret_stack:-0}
+              if [[ $ferret_stack =~ ^[0-9]$ ]]; then
+                ferret_base=$((7600 + 10 * ferret_stack))
+                export FERRET_DEV_STACK=$ferret_stack
+                export FERRET_DEV_FRONTEND_PORT=$ferret_base
+                export FERRET_DEV_SERVER_PORT=$((ferret_base + 1))
+                export FERRET_DEV_INTERNAL_PORT=$((ferret_base + 2))
+                export FERRET_DEV_POSTGRES_PORT=$((ferret_base + 3))
+                export FERRET_DEV_IMAP_PORT=$((ferret_base + 4))
+                export FERRET_DEV_MATRIX_PORT=$((ferret_base + 5))
+                export FERRET_DEV_EMBEDDING_PORT=$((ferret_base + 6))
+                export PC_PORT_NUM=$((ferret_base + 8))
+                export FERRET_DEV_INSTANCE="ferret-dev-$ferret_stack-$(basename "$ferret_root" | tr -c 'A-Za-z0-9_.\n-' '-')"
+                export DATABASE_URL="postgres://ferret@localhost:$FERRET_DEV_POSTGRES_PORT/ferret"
+                export FERRET_TEST_IMAP="localhost:$FERRET_DEV_IMAP_PORT"
+                export FERRET_TEST_MATRIX="http://localhost:$FERRET_DEV_MATRIX_PORT"
+              else
+                printf '\033[31mFERRET_DEV_STACK=%s in .env is not a digit 0-9; the dev stack is not configured.\033[0m\n' "$ferret_stack" >&2
+              fi
+              unset ferret_root ferret_stack ferret_base
+              printf '🦦 \033[1m\033[38;2;243;156;18mf\033[38;2;233;136;23me\033[38;2;223;116;28mr\033[38;2;212;97;33mr\033[38;2;202;77;38me\033[38;2;192;57;43mt\033[0m  \033[2m%s\033[0m\n' 'Rust ${rust.version} · node ${tools.nodejs.version} · 📖 docs/development.md'
+              printf '  \033[32m%s\033[0m \033[2m%s\033[0m\n' 'process-compose up' "stack ''${FERRET_DEV_STACK:-?} · http://localhost:''${FERRET_DEV_FRONTEND_PORT:-?}"
+              printf '  \033[32m%s\033[0m \033[2m·\033[0m \033[32m%s\033[0m\n' 'cargo test --workspace (against the stack)' 'nix build .#checks.${linux}.<check>'
             '';
           };
         }

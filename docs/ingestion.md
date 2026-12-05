@@ -13,7 +13,7 @@ In **Settings → API keys**, create a key with `ingest:write` and only the root
 Set these variables to your own instance and key. The example deliberately uses a root outside any connection.
 
 ```sh
-export FERRET_URL=http://127.0.0.1:3380
+export FERRET_URL=https://ferret.example.com
 export FERRET_KEY='fk_replace_with_your_key'
 
 cat > /tmp/ferret-note.json <<'JSON'

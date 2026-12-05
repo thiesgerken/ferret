@@ -1,6 +1,6 @@
 # Development
 
-Use the [quickstart](quickstart.md) to try the app. The [contribution rules](../AGENTS.md), [glossary](glossary.md) and [ADRs](adr/) cover conventions and design decisions.
+The [quickstart](quickstart.md) deploys ferret on one host with Compose; development runs the [dev stack](#dev-stack). The [contribution rules](../AGENTS.md), [glossary](glossary.md) and [ADRs](adr/) cover conventions and design decisions.
 
 ## Tooling
 
@@ -12,7 +12,7 @@ nix develop
 
 With direnv and nix-direnv, run `direnv allow` once per checkout or worktree to load the same shell automatically.
 
-The shell includes Rust, Node (with npm), sqlx, Git, Helm and Skopeo. Compose v2.24.4 or newer provides the local service environment.
+The shell includes Rust, Node (with npm), sqlx, Git, Helm, Skopeo, and process-compose with the services of the [dev stack](#dev-stack).
 
 ## Repository map
 
@@ -26,99 +26,41 @@ The shell includes Rust, Node (with npm), sqlx, Git, Helm and Skopeo. Compose v2
 | `frontend/src` | static Next.js UI, GraphQL operations and unit tests |
 | `frontend/schema.graphql` | checked generated server schema |
 | `.sqlx` | checked offline query metadata |
-| `docker`, `scripts/demo-seed.sh` | local config, origin fixtures and demo ingestion |
+| `docker`, `scripts/demo-seed.sh` | Compose deployment config, demo documents and their ingestion |
+| `scripts/services` | the dev stack's and the Nix checks' PostgreSQL, Dovecot and tuwunel |
 | `charts/ferret` | deployment templates and canonical Helm values |
 
-## Apple Silicon: build native ARM Linux images
+## Dev stack
 
-Install [Determinate Nix](https://docs.determinate.systems/) and authorize its Native Linux Builder with a free FlakeHub account:
+`process-compose up` in the dev shell runs a complete stack from the checkout: PostgreSQL with `pg_search` and `pgvector`, Dovecot, the tuwunel Matrix homeserver, Qwen3-Embedding-0.6B with llama.cpp's `llama-server` (Metal on macOS; the dev shell pins the model, so nothing downloads at runtime), the server and the plugin worker built from the source, and the frontend's dev server. `FERRET_DEV_EMBEDDING_URL` in `.env` replaces the local model with an endpoint serving the same model (see `.env.example`). The UI is at `http://localhost:<frontend port>`; sign in as `admin` with `ferret-development`. State lives in `.dev-stack` (database, mail, homeserver, generated server config); stop the stack and delete it to start over (on macOS, also the database volume, see below). To load the demo data into a running stack, run `process-compose process start demo`.
 
-```sh
-determinate-nixd auth login
-determinate-nixd status
-nix build .#packages.aarch64-linux.{server,plugins,frontend}-image --out-link result-image
-for image in result-image*; do docker load -i "$image"; done
-export COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml:docker-compose.arm.yml
-```
+Several stacks run side by side, one per checkout or worktree. `FERRET_DEV_STACK` in the checkout's `.env` (see `.env.example`) selects the stack's number: 0 for the main checkout (the default), 1 to 9 for worktrees. The dev shell reads only that key from `.env` and exports the stack's ports from `7600 + 10·N`:
 
-The local overlay selects `:local` images with `pull_policy: never`. The ARM overlay pins all services to `linux/arm64` and selects native TEI. No x86 emulation is needed.
+| Port | Service |
+| --- | --- |
+| +0 | frontend (`FERRET_DEV_FRONTEND_PORT`) |
+| +1 | server, public API (`FERRET_DEV_SERVER_PORT`) |
+| +2 | server, plugin workers' API (`FERRET_DEV_INTERNAL_PORT`) |
+| +3 | PostgreSQL (`FERRET_DEV_POSTGRES_PORT`), user `ferret` without password, database `ferret` |
+| +4 | Dovecot (`FERRET_DEV_IMAP_PORT`): plain IMAP, any user name, password `pass` |
+| +5 | tuwunel (`FERRET_DEV_MATRIX_PORT`): registration token `ferret-test` |
+| +6 | llama.cpp's embedding endpoint (`FERRET_DEV_EMBEDDING_PORT`) |
+| +8 | process-compose's API (`PC_PORT_NUM`), which `process-compose attach` and `down` use |
 
-## Compose development
+After changing `.env`, re-enter the dev shell (direnv does it on its own).
 
-Follow the [quickstart](quickstart.md) for initial startup and demo data.
+On Linux everything runs natively from the dev shell, without Docker. On macOS, nix has no `pg_search` and marks tuwunel broken, so the stack runs ParadeDB's image and tuwunel's in Docker, named after the stack number and the checkout (`FERRET_DEV_INSTANCE`, e.g. `ferret-dev-0-ferret-postgres`); everything else stays native. The database lives in the Docker volume `<instance>-postgres` instead of `.dev-stack`, Matrix rooms only in the container. Before starting a container, a stack removes only the leftover container of its own name.
 
-`latest` is the last release and may not match the checkout's configuration; set `FERRET_IMAGE_TAG` to the matching release/PR tag, or use local images.
+The processes don't reload: restart `server` or `plugins` in process-compose after a change, which rebuilds first. The frontend's dev server reloads by itself and proxies API requests to the stack's server (`FERRET_SERVER_URL`).
 
-To use local images on x64:
+To index a local [carapace](plugins/carapace.md) knowledge repository too, set `FERRET_GIT_PROTOCOLS=https:file` in `.env` (process-compose passes `.env` to the plugin worker), restart the stack and seed with `CARAPACE_KNOWLEDGE_DIR=/absolute/path/to/knowledge-repository scripts/demo-seed.sh`. Only committed content is indexed. Keep file transport out of deployments.
 
-```sh
-nix build .#server-image .#plugins-image .#frontend-image --out-link result-image
-for image in result-image*; do docker load -i "$image"; done
-export COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml
-```
-
-On Apple Silicon, keep the three-file `COMPOSE_FILE` above. Rebuild an individual component and restart it with:
-
-```sh
-nix build .#packages.aarch64-linux.server-image && docker load -i result && docker compose up -d server
-# On x64 Linux: nix build .#server-image && docker load -i result && docker compose up -d server
-```
-
-Use `plugins-image`/`plugins` or `frontend-image`/`frontend` for the other components. The UI is at <http://127.0.0.1:3380>, the server at 8380 and the database at 5439. Inspect `docker compose logs -f server plugins` and Activity for diagnostics.
-
-Optional carapace demo:
-
-```sh
-export CARAPACE_KNOWLEDGE_DIR=/absolute/path/to/knowledge-repository
-COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}:docker-compose.demo.yml" docker compose up -d
-scripts/demo-seed.sh
-```
-
-The overlay mounts that local Git repository into workers and explicitly permits file transport for the demonstration. Only committed/mirrored content is indexed. Keep this exception out of untrusted deployments.
-
-### Standalone embedding maps
+## Standalone embedding maps
 
 The [Embedding Atlas scripts](../scripts/embedding-atlas/README.md) export one user's existing
 embeddings from local Postgres or Kubernetes and serve a private snapshot on localhost. The
 adjacent README covers prerequisites, commands, snapshot retention and production read load.
 This is separate from Explore and changes neither Ferret's schema nor its deployment.
-
-## Host iteration
-
-Inside `nix develop`, start the database and run the server:
-
-```sh
-docker compose up -d paradedb
-export FERRET_DATABASE_URL=postgres://ferret:ferret@localhost:5439/ferret
-export FERRET_CONFIG_FILE=/absolute/path/to/host-ferret.yaml
-export FERRET_SESSION_SECRET='development session secret, not for production'
-export FERRET_WORKER_SECRET='development worker secret, not for production'
-export FERRET_CONFIG_KEY=ZGV2ZWxvcG1lbnQgY29uZmlnIGtleSwgbm90IHByb2Q=
-export FERRET_BOOTSTRAP_PASSWORD=ferret-development
-cargo run -p ferret-server
-```
-
-Create host-ferret.yaml from the [configuration example](configuration.md#complete-server-yaml), with embedding endpoints reachable from the host. Compose's `http://tei:80/v1` names resolve only inside its network. The host server listens on public port 8080 and internal port 8081.
-
-In another dev shell:
-
-```sh
-FERRET_INTERNAL_URL=http://127.0.0.1:8081 \
-FERRET_SERVER_URL=http://127.0.0.1:8080 \
-FERRET_WORKER_SECRET='development worker secret, not for production' \
-cargo run -p ferret-plugins
-```
-
-Host listeners are fixed at public8080/internal8081. If another local app owns8080, either stop your own conflicting instance or keep Ferret containerized with mapped host ports. There is no implemented listener override variable.
-
-For frontend iteration:
-
-```sh
-npm --prefix frontend ci
-npm --prefix frontend run dev
-```
-
-Next serves port 3000 and proxies API requests to the Compose server at 8380. Set `FERRET_SERVER_URL=http://127.0.0.1:8080` for a host server. Production is a static export served by nginx. GraphQL client artifacts regenerate before dev, build and test; do not edit `frontend/src/gql/`.
 
 ## Tests and checks
 
@@ -159,7 +101,7 @@ result-ci-tools/bin/python scripts/smoke-images.py
 
 The smoke uses disposable volumes and dynamic ports. It checks server health/login, Git ingestion and keyword search, frontend/static/404 responses, archive health and an authenticated read, and non-root/read-only execution. It requires no model download or WhatsApp account.
 
-For focused host tests, `.cargo/config.toml` supplies development database/mailbox/homeserver defaults. Start `paradedb`, `docker compose up -d --scale dovecot=1 dovecot` and `docker compose up -d --scale tuwunel=1 tuwunel`, then use `cargo test --workspace --locked`. Linux files-plugin tests additionally require `FERRET_TEST_FILES_ROOT` to name an empty disposable mount. Nix checks supply their own isolated tmpfs. Never use personal files as test fixtures.
+`cargo test --workspace --locked` in the dev shell runs against the dev stack's PostgreSQL, Dovecot and tuwunel: the shell exports their addresses, and `.cargo/config.toml` falls back to stack 0's. Linux files-plugin tests additionally require `FERRET_TEST_FILES_ROOT` to name an empty disposable mount. Nix checks run the same services from `scripts/services` in the sandbox. Never use personal files as test fixtures.
 
 The Gitea regression suite (`cargo test -p ferret-server --test integration gitea_plugin::`) uses the real Ferret server/ParadeDB, temporary Git repositories served over authenticated HTTP, and deterministic Gitea API responses. It does not need a Gitea account or container. It covers discovery pagination, repository/file patterns, threaded discussions/reviews, edits/deletions, rename/exclusion behavior and the connection-wide sweep/cursor failure gate.
 
@@ -169,11 +111,11 @@ Create a migration instead of editing an applied one; follow AGENTS.md's timesta
 
 ```sh
 cargo sqlx migrate add --source crates/ferret-server/migrations describe_change
-DATABASE_URL=postgres://ferret:ferret@localhost:5439/ferret cargo sqlx migrate run --source crates/ferret-server/migrations
-DATABASE_URL=postgres://ferret:ferret@localhost:5439/ferret cargo sqlx prepare --workspace
+cargo sqlx migrate run --source crates/ferret-server/migrations
+cargo sqlx prepare --workspace
 ```
 
-Commit `.sqlx/` with query/migration changes. Builds use offline metadata; regeneration needs a migrated database. For GraphQL changes:
+Commit `.sqlx/` with query/migration changes. Builds use offline metadata; regeneration needs a migrated database, here the dev stack's, which the dev shell exports as `DATABASE_URL`. For GraphQL changes:
 
 ```sh
 cargo run --locked -q -p ferret-server -- schema > frontend/schema.graphql

@@ -7,7 +7,7 @@ Base URL: your reverse-proxied Ferret origin, for example `https://ferret.exampl
 Every `/api` route requires an API-key bearer credential, or a live plugin run token where its scope permits. Keys use exact scope families from [auth](../auth.md). All document operations are constrained to the credential's user and source roots. Ordinary keys cannot write into connection-owned roots, including an ancestor sweep.
 
 ```sh
-export FERRET_URL=http://127.0.0.1:3380
+export FERRET_URL=https://ferret.example.com
 export FERRET_KEY='fk_replace_with_your_key'
 ```
 

@@ -11,7 +11,7 @@ on container port 8080. Upstream database, TEI and proxy images have separate ru
 
 For deployment restrictions, see the [chart README](../charts/ferret/README.md#runtime-security-and-images);
 the [independent archive guide](plugins/whatsapp.md) covers its directory/token mounts and storage-owner UID.
-Compose uses public development credentials; follow the [quickstart](quickstart.md) only for local use.
+Compose takes its secrets from `.env`, generated as the [quickstart](quickstart.md#generate-the-secrets) shows.
 The Compose ParadeDB image uses PostgreSQL 18, with `pgdata` mounted at `/var/lib/postgresql`.
 Nix integration checks use separate sandbox-local databases, never developer volumes.
 
@@ -44,8 +44,8 @@ and facets remain uncached and fresh. The semantic lower-bound flag uses a bound
 check instead of counting every in-scope embedding.
 
 ```sh
-# Local direct server, not the static frontend proxy route:
-curl --fail-with-body http://127.0.0.1:8380/healthz
+# Compose: the proxy doesn't route /healthz, so ask the server from inside the network:
+docker compose exec proxy wget -qO- http://server:8080/healthz
 docker compose logs --since=10m server plugins
 
 # Kubernetes release/namespace named ferret:
@@ -122,7 +122,7 @@ Back up:
 
 Use your infrastructure's database-consistent backups/PITR or snapshots with proper Postgres coordination. A raw copy of a mounted live data directory is not a safe backup. The chart creates no backup schedule and documents storage snapshots as a cluster responsibility. With `postgres.external`, backups, retention and recovery belong to the external database operator, not the Ferret chart.
 
-For a logical backup on a local disposable Compose project, use the matching database container tools and a protected backup path:
+For a logical backup of a Compose deployment, use the matching database container tools and a protected backup path:
 
 ```sh
 umask 077

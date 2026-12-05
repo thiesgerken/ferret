@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Exercise locally loaded images in an isolated, disposable Compose project."""
 
+import base64
 from contextlib import ExitStack, closing
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -201,19 +203,29 @@ def main():
         run("git", "-C", str(repo), "-c", "user.name=Ferret Smoke", "-c", "user.email=smoke@example.invalid",
             "commit", "--quiet", "-m", "Runtime fixture")
         overlay = state / "compose.json"
+        local = {"pull_policy": "never"}
         overlay.write_text(json.dumps({"services": {
-            "server": {"ports": ["127.0.0.1::8080"]},
-            "plugins": {
+            "server": {**local, "image": "ferret:local", "ports": ["127.0.0.1::8080"]},
+            "frontend": {**local, "image": "ferret-frontend:local"},
+            "plugins": {**local, "image": "ferret-plugins:local",
                         "volumes": [f"{repo}:/smoke/repo:ro"], "environment": {
                             "FERRET_GIT_PROTOCOLS": "file", "GIT_CONFIG_COUNT": "1",
                             "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "/smoke/repo"}},
             "proxy": {"ports": ["127.0.0.1::80"]},
         }}))
-        # Compose's explicit reset tags prevent the base file's fixed host ports from leaking in.
+        # Compose's explicit reset tag prevents the base file's fixed host port from leaking in.
         reset = state / "reset.yaml"
-        reset.write_text("services:\n  server:\n    ports: !reset []\n  proxy:\n    ports: !reset []\n  paradedb:\n    ports: !reset []\n")
+        reset.write_text("services:\n  proxy:\n    ports: !reset []\n")
+        password = secrets.token_urlsafe(24)
+        os.environ.update({
+            "FERRET_DATABASE_PASSWORD": secrets.token_urlsafe(24),
+            "FERRET_SESSION_SECRET": secrets.token_hex(32),
+            "FERRET_WORKER_SECRET": secrets.token_hex(32),
+            "FERRET_CONFIG_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
+            "FERRET_BOOTSTRAP_PASSWORD": password,
+        })
         compose = ["docker", "compose", "--project-directory", str(ROOT), "-p", f"ferret-smoke-{uuid.uuid4().hex[:10]}",
-                   "-f", str(ROOT / "docker-compose.yml"), "-f", str(ROOT / "docker-compose.local.yml")]
+                   "-f", str(ROOT / "docker-compose.yml")]
         if arm:
             compose += ["-f", str(ROOT / "docker-compose.arm.yml")]
         compose += ["-f", str(reset), "-f", str(overlay)]
@@ -223,7 +235,7 @@ def main():
             frontend = "http://" + run(*compose, "port", "proxy", "80")
             eventually(lambda: request(server + "/healthz").read())
             login = eventually(lambda: request(frontend + "/auth/login", {
-                "username": "admin", "password": "ferret-development"
+                "username": "admin", "password": password
             }))
             cookie = login.headers["Set-Cookie"].split(";", 1)[0]
 

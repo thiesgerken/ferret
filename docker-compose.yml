@@ -1,8 +1,10 @@
-# Development only. The deployment is the Helm chart.
+# A single-host deployment (docs/quickstart.md). The secrets come from the environment or .env;
+# the Helm chart is the deployment for a cluster.
 x-hardened: &hardened
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
+  restart: unless-stopped
   tmpfs:
     - /tmp:rw,nosuid,nodev,mode=1777
 
@@ -10,22 +12,18 @@ services:
   server:
     <<: *hardened
     image: ghcr.io/thiesgerken/ferret:${FERRET_IMAGE_TAG:-latest}
-    ports:
-      # Host ports off the defaults (here and for ParadeDB), so ferret runs next to other
-      # stacks that already hold 8080 and 5432.
-      - "127.0.0.1:8380:8080"
     depends_on:
       paradedb:
         condition: service_healthy
     environment:
       FERRET_CONFIG_FILE: /etc/ferret/config.yaml
-      FERRET_DATABASE_URL: postgres://ferret:ferret@paradedb:5432/ferret
-      # Development values. Sign in as `admin` with the bootstrap password.
-      FERRET_SESSION_SECRET: development session secret, not for production
-      FERRET_BOOTSTRAP_PASSWORD: ferret-development
-      FERRET_WORKER_SECRET: &worker-secret development worker secret, not for production
-      # base64 of "development config key, not prod"
-      FERRET_CONFIG_KEY: ZGV2ZWxvcG1lbnQgY29uZmlnIGtleSwgbm90IHByb2Q=
+      FERRET_DATABASE_URL: postgres://ferret@paradedb:5432/ferret
+      PGPASSWORD: &database-password ${FERRET_DATABASE_PASSWORD:?set FERRET_DATABASE_PASSWORD, see docs/quickstart.md}
+      FERRET_SESSION_SECRET: ${FERRET_SESSION_SECRET:?set FERRET_SESSION_SECRET, see docs/quickstart.md}
+      FERRET_WORKER_SECRET: &worker-secret ${FERRET_WORKER_SECRET:?set FERRET_WORKER_SECRET, see docs/quickstart.md}
+      FERRET_CONFIG_KEY: ${FERRET_CONFIG_KEY:?set FERRET_CONFIG_KEY, see docs/quickstart.md}
+      # Needed only while no enabled admin exists, so the server judges its absence.
+      FERRET_BOOTSTRAP_PASSWORD: ${FERRET_BOOTSTRAP_PASSWORD:-}
     volumes:
       - ./docker/ferret.yaml:/etc/ferret/config.yaml:ro
 
@@ -43,9 +41,12 @@ services:
     <<: *hardened
     image: ghcr.io/thiesgerken/ferret-frontend:${FERRET_IMAGE_TAG:-latest}
 
-  # The UI at http://127.0.0.1:3380, routed like the cluster's HTTPRoute (docker/traefik-dynamic.yml).
+  # The UI and the APIs at http://127.0.0.1:3380, routed like the cluster's HTTPRoute
+  # (docker/traefik-dynamic.yml). Put a TLS-terminating reverse proxy in front to reach it from
+  # elsewhere.
   proxy:
     image: traefik:v3.8@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+    restart: unless-stopped
     command:
       - "--providers.file.filename=/etc/traefik/dynamic.yml"
       - "--entrypoints.web.address=:80"
@@ -63,10 +64,7 @@ services:
     environment:
       POSTGRES_DB: ferret
       POSTGRES_USER: ferret
-      POSTGRES_PASSWORD: ferret
-    ports:
-      # For `cargo test` and `cargo run` on the host, see .cargo/config.toml.
-      - "127.0.0.1:5439:5432"
+      POSTGRES_PASSWORD: *database-password
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -74,49 +72,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-
-  # Only for testing the IMAP plugin: a throwaway mailbox for its tests (see .cargo/config.toml),
-  # and for trying the plugin by hand with server `dovecot:31143` without TLS, any user name,
-  # password `pass`. Mails live only in the container. Scaled to 0 so a plain `docker compose up`
-  # leaves it out, start it with `--scale dovecot=1`.
-  dovecot:
-    image: dovecot/dovecot:2.4.5@sha256:6b9904b24238f93539a54e409a0b93afe19fe03775844102a17b45a79e2d4ff5
-    deploy:
-      replicas: 0
-    environment:
-      USER_PASSWORD: "{PLAIN}pass"
-    ports:
-      - "127.0.0.1:3143:31143"
-    volumes:
-      - ./docker/dovecot-test.conf:/etc/dovecot/conf.d/ferret-test.conf:ro
-
-  # Only for testing the Matrix plugin: a throwaway homeserver for its tests (see
-  # .cargo/config.toml), and for trying the plugin by hand with homeserver URL
-  # `http://tuwunel:8008`. Accounts register with the registration token `ferret-test`. Rooms
-  # live only in the container. Scaled to 0 so a plain `docker compose up` leaves it out, start it
-  # with `--scale tuwunel=1`.
-  tuwunel:
-    image: ghcr.io/matrix-construct/tuwunel:v2.1.0@sha256:d63ce59869f341c09ee89e3a4e355147b18488f9293cc78bc9ab14ff2036f2b5
-    deploy:
-      replicas: 0
-    environment:
-      TUWUNEL_SERVER_NAME: example.org
-      TUWUNEL_DATABASE_PATH: /tmp/tuwunel
-      TUWUNEL_ADDRESS: 0.0.0.0
-      TUWUNEL_PORT: "8008"
-      TUWUNEL_ALLOW_REGISTRATION: "true"
-      TUWUNEL_REGISTRATION_TOKEN: ferret-test
-      TUWUNEL_ALLOW_FEDERATION: "false"
-      TUWUNEL_TRUSTED_SERVERS: "[]"
-      # The first account would otherwise join an admin room, and display names would get a
-      # suffix, both visible to the plugin's tests.
-      TUWUNEL_CREATE_ADMIN_ROOM: "false"
-      TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ""
-      # A `/sync` without news would otherwise wait at least 5 s, whatever timeout it asks for.
-      TUWUNEL_CLIENT_SYNC_TIMEOUT_MIN: "0"
-      TUWUNEL_LOG_COLORS: "false"
-    ports:
-      - "127.0.0.1:8008:8008"
 
   # The embedding models' endpoints (docker/ferret.yaml): tei computes Qwen3 for queries and the
   # embed pump.

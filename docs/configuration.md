@@ -16,6 +16,8 @@ For Kubernetes, [chart values.yaml](../charts/ferret/values.yaml) is the canonic
 | `FERRET_WORKER_SECRET` | required, at least 32 bytes; identical on server/workers, authorizes private worker API |
 | `FERRET_CONFIG_KEY` | required base64-encoded 32 random bytes; encrypts plugin credentials |
 | `FERRET_BOOTSTRAP_PASSWORD` | required only when no enabled admin exists; at least 16 characters; creates/restores admin, not an ordinary password reset |
+| `FERRET_LISTEN_ADDR` | optional address of the public API (UI, GraphQL, MCP, REST), defaults to `0.0.0.0:8080` |
+| `FERRET_INTERNAL_LISTEN_ADDR` | optional address of the plugin workers' API, defaults to `0.0.0.0:8081`; keep it unreachable for anyone but the workers |
 | `RUST_LOG` | optional tracing filter, defaults to info; logs are JSON |
 
 Generate independent secrets, not one reused string:
@@ -28,7 +30,7 @@ openssl rand -base64 32
 
 Use the first two for session/worker secrets and the third for the config key. Bootstrap/database passwords are separate. Protect their storage and backups. Required values have no silent application defaults. Database credentials containing URL-reserved characters must be encoded, or use a password-free URL with `PGPASSWORD` as the chart does.
 
-The public listener is fixed at `0.0.0.0:8080`, private worker listener at `0.0.0.0:8081`. There is no implemented environment variable for choosing listener ports or frontend origin. Map host ports in Compose or route Services/Gateway separately.
+The public listener defaults to `0.0.0.0:8080`, the private worker listener to `0.0.0.0:8081`; `FERRET_LISTEN_ADDR` and `FERRET_INTERNAL_LISTEN_ADDR` move them (the dev stack does, so several stacks share a host). The chart and the images keep the defaults. There is no setting for the frontend origin.
 
 ## Complete server YAML
 
@@ -82,12 +84,13 @@ Unknown fields are rejected at every defined config struct. Ids differing only b
 | worker | `FERRET_GIT_PROTOCOLS` | optional colon-separated Git transport allowlist, defaults `https`; empty/non-Unicode rejected |
 | worker | `HOSTNAME` | informational worker name, otherwise `ferret-plugins` |
 | worker | `RUST_LOG` | optional JSON tracing filter; async-imap command tracing is forcibly off to avoid password disclosure |
-| frontend dev | `FERRET_SERVER_URL` | optional Next dev proxy target, trimmed, defaults `http://127.0.0.1:8380` |
+| frontend dev | `FERRET_SERVER_URL` | required by `next dev`: the server its proxy forwards to; the dev stack sets it |
+| Compose | `FERRET_DATABASE_PASSWORD` | required; ParadeDB creates its `ferret` user with it on the first start (`POSTGRES_PASSWORD`), and the server connects with it (`PGPASSWORD`). Changing it later needs the same change inside the database |
+| Compose | `FERRET_SESSION_SECRET`, `FERRET_WORKER_SECRET`, `FERRET_CONFIG_KEY`, `FERRET_BOOTSTRAP_PASSWORD` | the server variables above, required except the bootstrap password; the [quickstart](quickstart.md#generate-the-secrets) generates them |
 | Compose | `FERRET_IMAGE_TAG` | matching published server/worker/frontend tag, defaults to `latest` (x64 only) |
 | Compose | `TEI_IMAGE` | optional upstream TEI image override; the ARM overlay explicitly selects native ARM TEI instead |
-| demo seed | `FERRET_URL`, `FERRET_PASSWORD` | optional target/password, default local3380/development bootstrap password |
-| demo overlay | `CARAPACE_KNOWLEDGE_DIR` | local repository path to mount for carapace demonstration |
-| tests | `DATABASE_URL`, `FERRET_TEST_IMAP` | override host test-service defaults in .cargo/config.toml |
+| demo seed | `FERRET_URL`, `FERRET_PASSWORD`, `CARAPACE_KNOWLEDGE_DIR` | target, defaulting to the dev shell's stack; admin password, defaulting to the dev stack's; optional local carapace repository (dev stack only) |
+| tests | `DATABASE_URL`, `FERRET_TEST_IMAP`, `FERRET_TEST_MATRIX` | the test services; the dev shell exports its stack's, overriding stack 0's defaults in .cargo/config.toml |
 | tests | `FERRET_TEST_EMBEDDING_TOKEN` | the token a test endpoint's `token_env` names, from .cargo/config.toml |
 | tests | `RUST_TEST_THREADS` | repository defaults to 6 to bound concurrent test database/pool pressure |
 | build | `SQLX_OFFLINE` | repository defaults true for checked metadata, not a runtime server configuration |

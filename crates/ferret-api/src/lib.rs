@@ -366,7 +366,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// `base_url` is the server's origin without a trailing slash, e.g. `http://localhost:8380`.
+    /// `base_url` is the server's origin without a trailing slash, e.g. `https://ferret.example.com`.
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
             // No overall timeout, a large batch may take a while to upload. A connection that
