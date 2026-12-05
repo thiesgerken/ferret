@@ -323,7 +323,6 @@ impl ChatOrigin for Homeserver {
                 params.push(("from", from));
             }
             let page: MessagesPage = self.get(&["rooms", &room.id, "messages"], &params).await?;
-            let last_page = page.chunk.is_empty() || page.end.is_none();
             for event in &page.chunk {
                 if let Some(message) = message(room, account, event)
                     && let Some(document) = segments.push(message)?
@@ -331,10 +330,12 @@ impl ChatOrigin for Homeserver {
                     chat::put(run, &document, stats).await?;
                 }
             }
-            if last_page {
-                break;
+            // Only an omitted `end` ends the timeline: a page whose events the filter dropped
+            // comes back empty, with more behind it. A repeated token would loop forever.
+            match page.end {
+                Some(end) if from.as_ref() != Some(&end) => from = Some(end),
+                _ => break,
             }
-            from = page.end;
         }
         if let Some(document) = segments.finish() {
             chat::put(run, &document, stats).await?;
