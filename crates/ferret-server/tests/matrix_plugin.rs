@@ -86,10 +86,29 @@ impl Homeserver {
     }
 
     async fn send(&self, account: &Account, room: &str, text: &str) -> String {
-        let path = format!("/rooms/{room}/send/m.room.message/{}", Uuid::now_v7());
-        let body = json!({"msgtype": "m.text", "body": text});
-        let sent = self.call(account, Method::PUT, &path, body).await;
+        let content = json!({"msgtype": "m.text", "body": text});
+        self.event(account, room, "m.room.message", content).await
+    }
+
+    async fn event(&self, account: &Account, room: &str, kind: &str, content: Value) -> String {
+        let path = format!("/rooms/{room}/send/{kind}/{}", Uuid::now_v7());
+        let sent = self.call(account, Method::PUT, &path, content).await;
         sent["event_id"].as_str().unwrap().to_owned()
+    }
+
+    async fn edit(&self, account: &Account, room: &str, original: &str, text: &str) -> String {
+        let content = json!({
+            "msgtype": "m.text",
+            "body": format!("* {text}"),
+            "m.new_content": {"msgtype": "m.text", "body": text},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": original},
+        });
+        self.event(account, room, "m.room.message", content).await
+    }
+
+    async fn redact(&self, account: &Account, room: &str, event: &str) {
+        let path = format!("/rooms/{room}/redact/{event}/{}", Uuid::now_v7());
+        self.call(account, Method::PUT, &path, json!({})).await;
     }
 
     async fn state(&self, account: &Account, room: &str, kind: &str, key: &str, content: Value) {
@@ -417,4 +436,123 @@ async fn filters_select_rooms_and_unknown_room_ids_fail_closed(pool: PgPool) {
     assert_eq!(status, "failed");
     assert!(error.unwrap().contains("missing chat ID"));
     assert_eq!(documents(&server, &pool).await.len(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn messages_show_their_latest_content_without_what_segments_skip(pool: PgPool) {
+    let homeserver = Homeserver::new();
+    let me = homeserver.register("me").await;
+    let alice = homeserver.register("alice").await;
+    let room = homeserver
+        .room(&me, &[&alice], json!({"name": "Everything"}))
+        .await;
+    let message = |msgtype: &str, body: &str| json!({"msgtype": msgtype, "body": body});
+    let post = async |account: &Account, content: Value| {
+        homeserver
+            .event(account, &room, "m.room.message", content)
+            .await
+    };
+
+    let question = homeserver.send(&alice, &room, "Questionsentinel").await;
+    post(&alice, message("m.emote", "Emotesentinel")).await;
+    post(&alice, message("m.notice", "Noticesentinel")).await;
+    let image = json!({"msgtype": "m.image", "body": "Captionsentinel", "filename": "beach.jpg", "info": {"mimetype": "image/jpeg", "size": 1_234_567}});
+    post(&alice, image).await;
+    let file =
+        json!({"msgtype": "m.file", "body": "report.pdf", "info": {"mimetype": "application/pdf"}});
+    post(&alice, file).await;
+    let voice = json!({"msgtype": "m.audio", "body": "voice.ogg", "info": {"mimetype": "audio/ogg"}, "org.matrix.msc3245.voice": {}});
+    post(&alice, voice).await;
+    post(&alice, message("m.video", "clip.mp4")).await;
+    let reply = json!({
+        "msgtype": "m.text",
+        "body": "> <@alice:example.org> Questionsentinel\n\nAnswersentinel",
+        "m.relates_to": {"m.in_reply_to": {"event_id": question}},
+    });
+    post(&me, reply).await;
+    let in_thread = json!({
+        "msgtype": "m.text",
+        "body": "Threadsentinel",
+        "m.relates_to": {"rel_type": "m.thread", "event_id": question, "is_falling_back": true, "m.in_reply_to": {"event_id": question}},
+    });
+    post(&alice, in_thread).await;
+    let edited = homeserver.send(&me, &room, "Typosentinel").await;
+    let gone = homeserver.send(&alice, &room, "Redactedsentinel").await;
+    let twice = homeserver.send(&me, &room, "Draftsentinel").await;
+    homeserver.send(&alice, &room, "Lastsentinel").await;
+    // Everything segments skip.
+    let reaction = json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": question, "key": "Reactionsentinel"}});
+    homeserver.event(&me, &room, "m.reaction", reaction).await;
+    let sticker =
+        json!({"body": "Stickersentinel", "url": "mxc://example.org/sticker", "info": {}});
+    homeserver.event(&alice, &room, "m.sticker", sticker).await;
+    let location =
+        json!({"msgtype": "m.location", "body": "Locationsentinel", "geo_uri": "geo:52.5,13.4"});
+    post(&alice, location).await;
+    let poll = json!({"m.poll": {"question": {"m.text": [{"body": "Pollsentinel"}]}, "kind": "m.disclosed", "answers": []}, "m.text": [{"body": "Pollsentinel"}]});
+    homeserver.event(&alice, &room, "m.poll.start", poll).await;
+    let call = json!({"call_id": "a-call", "version": "1", "lifetime": 60_000, "offer": {"type": "offer", "sdp": "Callsentinel"}});
+    homeserver.event(&alice, &room, "m.call.invite", call).await;
+    // Edits after the fact, an edit of an edit, a redacted edit, an edit by someone else and a
+    // redacted message.
+    homeserver.edit(&me, &room, &edited, "Fixedsentinel").await;
+    homeserver
+        .edit(&me, &room, &twice, "Firsteditsentinel")
+        .await;
+    let second = homeserver
+        .edit(&me, &room, &twice, "Secondeditsentinel")
+        .await;
+    homeserver.redact(&me, &room, &second).await;
+    homeserver
+        .edit(&alice, &room, &edited, "Hijacksentinel")
+        .await;
+    homeserver.redact(&alice, &room, &gone).await;
+
+    let server = start_server(pool.clone()).await;
+    let (worker, wid, _) = setup(&server, homeserver.config(&me, &me.user_id, &[], &[])).await;
+    let (status, error, _, _) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    let docs = documents(&server, &pool).await;
+    assert_eq!(docs.len(), 1);
+    let text = &docs[0].text;
+    let order = [
+        "Questionsentinel",
+        "Emotesentinel",
+        "Noticesentinel",
+        "Attachment: image · beach.jpg · image/jpeg · 1.2 MB",
+        "Captionsentinel",
+        "Attachment: file · report.pdf · application/pdf",
+        "Attachment: voice note · voice.ogg · audio/ogg",
+        "Attachment: video · clip.mp4",
+        "Answersentinel",
+        "Threadsentinel",
+        "Fixedsentinel",
+        "Firsteditsentinel",
+        "Lastsentinel",
+    ];
+    let positions: Vec<_> = order
+        .iter()
+        .map(|part| {
+            text.find(part)
+                .unwrap_or_else(|| panic!("{part} in {text}"))
+        })
+        .collect();
+    assert!(positions.is_sorted(), "{text}");
+    assert_eq!(text.matches("(edited)").count(), 2, "{text}");
+    // The answer quotes the question only through the fallback, which is stripped.
+    assert_eq!(text.matches("Questionsentinel").count(), 1, "{text}");
+    for absent in [
+        "Typosentinel",
+        "Draftsentinel",
+        "Secondeditsentinel",
+        "Hijacksentinel",
+        "Redactedsentinel",
+        "Reactionsentinel",
+        "Stickersentinel",
+        "Locationsentinel",
+        "Pollsentinel",
+        "Callsentinel",
+    ] {
+        assert!(!text.contains(absent), "{absent} in {text}");
+    }
 }

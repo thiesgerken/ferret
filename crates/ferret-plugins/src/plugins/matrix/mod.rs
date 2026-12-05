@@ -1,8 +1,10 @@
 //! The joined rooms of one Matrix account, read over the client-server API. The homeserver is
 //! their origin: most rooms are portals of bridges, which ferret neither runs nor configures.
 
+mod content;
+
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -17,6 +19,7 @@ use super::{
     Outcome, PluginError, Run,
     chat::{self, ChatOrigin, Journal, Segments, Settings},
 };
+use content::{Classified, Content, Event, classify};
 
 pub const NAME: &str = "matrix";
 const MAX_REQUESTS: usize = 20_000;
@@ -138,14 +141,6 @@ struct StateEvent {
 struct MessagesPage {
     chunk: Vec<Event>,
     end: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Event {
-    event_id: String,
-    sender: String,
-    origin_server_ts: i64,
-    content: Value,
 }
 
 struct Homeserver {
@@ -318,6 +313,9 @@ impl ChatOrigin for Homeserver {
         let shared = chat::Chat::new(&room.id, kind, room.title(account));
         let source = Self::source(&run.source, room);
         let mut segments = Segments::new(&source, &shared);
+        // ponytail: a room's message events are held in memory, because an edit can arrive any
+        // time after its original. Read the room twice, edits first, if rooms outgrow that.
+        let mut events = Vec::new();
         let filter = json!({"types": ["m.room.message"]}).to_string();
         let mut from: Option<String> = None;
         loop {
@@ -330,18 +328,17 @@ impl ChatOrigin for Homeserver {
                 params.push(("from", from));
             }
             let page: MessagesPage = self.get(&["rooms", &room.id, "messages"], &params).await?;
-            for event in &page.chunk {
-                if let Some(message) = message(room, account, event)
-                    && let Some(document) = segments.push(message)?
-                {
-                    chat::put(run, &document, stats).await?;
-                }
-            }
+            events.extend(page.chunk);
             // Only an omitted `end` ends the timeline: a page whose events the filter dropped
             // comes back empty, with more behind it. A repeated token would loop forever.
             match page.end {
                 Some(end) if from.as_ref() != Some(&end) => from = Some(end),
                 _ => break,
+            }
+        }
+        for message in messages(room, account, &events) {
+            if let Some(document) = segments.push(message)? {
+                chat::put(run, &document, stats).await?;
             }
         }
         if let Some(document) = segments.finish() {
@@ -351,25 +348,53 @@ impl ChatOrigin for Homeserver {
     }
 }
 
-/// A text message as segments see it; `None` for everything segments skip, including redacted
-/// messages (their content is gone) and edits.
-fn message<'a>(room: &Room, account: &str, event: &'a Event) -> Option<chat::Message<'a>> {
-    let content = &event.content;
-    // ponytail: an edit is skipped, so the original's text stays; rendering edits comes later.
-    if content["msgtype"] != "m.text" || content["m.relates_to"]["rel_type"] == "m.replace" {
-        return None;
+/// A room's messages as segments show them, in timeline order: each with the content of its
+/// latest edit. Matrix counts only edits by the original's sender, and the latest is the one
+/// with the highest timestamp, then event ID.
+fn messages<'a>(room: &Room, account: &str, events: &'a [Event]) -> Vec<chat::Message<'a>> {
+    let classified: Vec<_> = events
+        .iter()
+        .map(|event| (event, classify(&event.content)))
+        .collect();
+    let mut senders = HashMap::new();
+    let mut latest_edits: HashMap<&str, (&Event, &Content)> = HashMap::new();
+    for (event, classified) in &classified {
+        match classified {
+            Classified::Message(_) => {
+                senders.insert(event.event_id.as_str(), event.sender.as_str());
+            }
+            Classified::Edit { original, content }
+                if senders.get(original) == Some(&event.sender.as_str())
+                    && latest_edits.get(original).is_none_or(|(latest, _)| {
+                        (latest.origin_server_ts, &latest.event_id)
+                            < (event.origin_server_ts, &event.event_id)
+                    }) =>
+            {
+                latest_edits.insert(original, (event, content));
+            }
+            _ => {}
+        }
     }
-    let body = content["body"].as_str().filter(|body| !body.is_empty())?;
-    Some(chat::Message {
-        id: event.event_id.clone(),
-        sender: room.sender(account, &event.sender),
-        ts: event.origin_server_ts.div_euclid(1_000),
-        edited: false,
-        attachments: Vec::new(),
-        body: Some(body),
-        segment_meta: Map::from_iter([("network".to_owned(), json!(room.network()))]),
-        url: Some(permalink(&room.id, &event.event_id)),
-    })
+    classified
+        .iter()
+        .filter_map(|(event, classified)| {
+            let Classified::Message(original) = classified else {
+                return None;
+            };
+            let edit = latest_edits.get(event.event_id.as_str());
+            let Content { body, attachment } = edit.map_or(original, |(_, content)| content);
+            Some(chat::Message {
+                id: event.event_id.clone(),
+                sender: room.sender(account, &event.sender),
+                ts: event.origin_server_ts.div_euclid(1_000),
+                edited: edit.is_some(),
+                attachments: attachment.iter().cloned().collect(),
+                body: *body,
+                segment_meta: Map::from_iter([("network".to_owned(), json!(room.network()))]),
+                url: Some(permalink(&room.id, &event.event_id)),
+            })
+        })
+        .collect()
 }
 
 fn permalink(room: &str, event: &str) -> String {
@@ -492,23 +517,62 @@ mod tests {
     }
 
     #[test]
-    fn only_new_text_messages_render() {
-        let room = room(&[(ME, None)]);
-        let event = |content: Value| Event {
-            event_id: "$e".to_owned(),
-            sender: ME.to_owned(),
-            origin_server_ts: 1_760_000_000_999,
+    fn a_message_shows_its_latest_edit_by_its_own_sender_at_its_place() {
+        let room = room(&[(ME, None), ("@alice:example.org", Some("Alice"))]);
+        let event = |id: &str, sender: &str, ts: i64, content: Value| Event {
+            event_id: id.to_owned(),
+            sender: sender.to_owned(),
+            origin_server_ts: ts,
             content,
         };
-        let text = event(json!({"msgtype": "m.text", "body": "Hi"}));
-        let message = message(&room, ME, &text).unwrap();
-        assert_eq!((message.ts, message.body), (1_760_000_000, Some("Hi")));
-        for skipped in [
-            json!({}),
-            json!({"msgtype": "m.image", "body": "photo.jpg"}),
-            json!({"msgtype": "m.text", "body": "* Hi!", "m.relates_to": {"rel_type": "m.replace", "event_id": "$e"}}),
-        ] {
-            assert!(super::message(&room, ME, &event(skipped)).is_none());
-        }
+        let text = |body: &str| json!({"msgtype": "m.text", "body": body});
+        let edit = |body: &str| {
+            json!({
+                "msgtype": "m.text",
+                "body": format!("* {body}"),
+                "m.new_content": {"msgtype": "m.text", "body": body},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$original"},
+            })
+        };
+        let events = [
+            event("$original", ME, 1_000, text("Original")),
+            event("$next", "@alice:example.org", 2_000, text("Next")),
+            event("$b", ME, 3_000, edit("Second edit")),
+            // Same timestamp: the higher event ID wins.
+            event("$a", ME, 3_000, edit("Lower ID")),
+            // Older edits arriving later lose to newer ones.
+            event("$c", ME, 2_500, edit("Older")),
+            event(
+                "$d",
+                "@alice:example.org",
+                4_000,
+                edit("Not Alice's to edit"),
+            ),
+            // A redacted edit no longer counts.
+            event("$e", ME, 5_000, json!({})),
+        ];
+        let messages = messages(&room, ME, &events);
+        let shown: Vec<_> = messages
+            .iter()
+            .map(|message| {
+                (
+                    message.id.as_str(),
+                    message.body,
+                    message.edited,
+                    message.ts,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("$original", Some("Second edit"), true, 1),
+                ("$next", Some("Next"), false, 2)
+            ]
+        );
+        assert_eq!(
+            messages[0].url.as_deref(),
+            Some("https://matrix.to/#/!room%3Aexample.org/$original")
+        );
     }
 }
