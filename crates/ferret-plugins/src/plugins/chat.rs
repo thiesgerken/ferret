@@ -1,5 +1,5 @@
 //! What chat plugins share: Markdown segments of a chat's messages, and the finite reconciliation
-//! of a chat archive's inventory and change journal into those segments.
+//! of a chat origin's inventory and change journal into those segments.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -335,34 +335,52 @@ impl Settings {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct Cursor<C> {
+pub struct Cursor<C, K> {
     pub version: u32,
-    pub checkpoint: i64,
+    pub checkpoint: K,
     pub settings: Settings,
     pub chats: BTreeMap<String, C>,
 }
 
-/// The change journal's current bounds.
-pub struct Journal {
-    /// Oldest sequence still replayable.
-    pub floor: i64,
-    pub high: i64,
+/// The change journal's current head.
+pub struct Journal<K> {
+    pub high: K,
     /// The collector's health, for the run log.
     pub collector: String,
 }
 
-/// A chat archive's API: a chat inventory keyed by chat ID, and a change journal naming the chats
-/// whose messages changed.
-pub trait ChatArchive {
-    type Chat: PartialEq + Serialize;
+/// An origin's journal can no longer replay from a checkpoint; reconciliation restarts in
+/// full.
+#[derive(Debug)]
+pub struct Expired;
 
-    async fn journal(&self) -> Result<Journal, PluginError>;
+impl std::fmt::Display for Expired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Chat journal checkpoint expired")
+    }
+}
+
+impl std::error::Error for Expired {}
+
+/// A chat origin's API: a chat inventory keyed by chat ID, and a change journal naming the chats
+/// whose messages changed.
+pub trait ChatOrigin {
+    type Chat: PartialEq + Serialize;
+    /// A position in the change journal, opaque to the reconciliation.
+    type Checkpoint: Serialize;
+
+    async fn journal(&self) -> Result<Journal<Self::Checkpoint>, PluginError>;
     async fn chats(&self) -> Result<BTreeMap<String, Self::Chat>, PluginError>;
-    /// The chats with changes in `(after, through]`.
-    async fn changes(&self, after: i64, through: i64) -> Result<BTreeSet<String>, PluginError>;
-    /// Must reach the archive and fail if its identity changed or the journal from `checkpoint`
+    /// The chats with changes in `(after, through]`. Fails with [`Expired`] when the journal can
+    /// no longer replay from `after`.
+    async fn changes(
+        &self,
+        after: &Self::Checkpoint,
+        through: &Self::Checkpoint,
+    ) -> Result<BTreeSet<String>, PluginError>;
+    /// Must reach the origin and fail if its identity changed or the journal from `checkpoint`
     /// is no longer replayable: it is the last check before a sweep deletes documents.
-    async fn recheck(&self, checkpoint: i64) -> Result<(), PluginError>;
+    async fn recheck(&self, checkpoint: &Self::Checkpoint) -> Result<(), PluginError>;
     /// Whether the plugin indexes this kind of chat at all, before the connection's filters.
     fn indexable(chat: &Self::Chat) -> bool;
     async fn ingest_chat(
@@ -373,30 +391,45 @@ pub trait ChatArchive {
     ) -> Result<(), PluginError>;
 }
 
-/// Full when there is no usable cursor, incremental from the cursor's checkpoint otherwise.
-/// Returns the next cursor.
-pub async fn reconcile<A: ChatArchive>(
+/// Full when there is no usable cursor, incremental from the cursor's checkpoint otherwise, and
+/// full again when the journal can no longer replay from it. Returns the next cursor.
+pub async fn reconcile<A: ChatOrigin>(
     run: &Run,
-    archive: &A,
+    origin: &A,
     settings: &Settings,
-    previous: Option<&Cursor<A::Chat>>,
+    previous: Option<&Cursor<A::Chat, A::Checkpoint>>,
     cursor_version: u32,
     stats: &mut RunStats,
 ) -> Result<Value, PluginError> {
-    let start = archive.journal().await?;
+    match reconcile_from(run, origin, settings, previous, cursor_version, stats).await {
+        Err(error) if error.is::<Expired>() => {
+            run.log.line(
+                "Journal replay range expired; restarting full reconciliation (lost replay range)",
+            );
+            reconcile_from(run, origin, settings, None, cursor_version, stats).await
+        }
+        result => result,
+    }
+}
+
+async fn reconcile_from<A: ChatOrigin>(
+    run: &Run,
+    origin: &A,
+    settings: &Settings,
+    previous: Option<&Cursor<A::Chat, A::Checkpoint>>,
+    cursor_version: u32,
+    stats: &mut RunStats,
+) -> Result<Value, PluginError> {
+    let start = origin.journal().await?;
     run.log
         .line(format!("Local archive only; {}", start.collector));
-    let full = previous
-        .is_none_or(|cursor| cursor.settings != *settings || cursor.checkpoint < start.floor);
-    if previous.is_some_and(|cursor| cursor.checkpoint < start.floor) {
-        run.log.line("Journal replay range expired; performing authoritative local-archive reconciliation (lost replay range)");
-    }
+    let full = previous.is_none_or(|cursor| cursor.settings != *settings);
     let beginning = if full {
-        start.high
+        &start.high
     } else {
-        previous.expect("incremental cursor").checkpoint
+        &previous.expect("incremental cursor").checkpoint
     };
-    let mut chats = archive.chats().await?;
+    let mut chats = origin.chats().await?;
     validate_filters(settings, &chats)?;
     let root_sync = if full {
         Some(run.api.start_sync(&run.source).await?.sync_id)
@@ -406,7 +439,7 @@ pub async fn reconcile<A: ChatArchive>(
     let mut affected = if full {
         chats.keys().cloned().collect()
     } else {
-        let mut affected = archive.changes(beginning, start.high).await?;
+        let mut affected = origin.changes(beginning, &start.high).await?;
         affected.extend(metadata_changes(
             &previous.expect("incremental cursor").chats,
             &chats,
@@ -414,21 +447,21 @@ pub async fn reconcile<A: ChatArchive>(
         affected
     };
     let mut syncs = Vec::new();
-    rebuild(run, archive, settings, &chats, &affected, &mut syncs, stats).await?;
+    rebuild(run, origin, settings, &chats, &affected, &mut syncs, stats).await?;
     // Capture the replay boundary after traversal, not before it: backfill can arrive behind
     // both keysets. This fixed drain is finite even when the collector keeps writing.
-    let end = archive.journal().await?;
-    let latest_chats = archive.chats().await?;
+    let end = origin.journal().await?;
+    let latest_chats = origin.chats().await?;
     validate_filters(settings, &latest_chats)?;
-    affected = archive.changes(start.high, end.high).await?;
+    affected = origin.changes(&start.high, &end.high).await?;
     affected.extend(metadata_changes(&chats, &latest_chats));
     chats = latest_chats;
-    rebuild(run, archive, settings, &chats, &affected, &mut syncs, stats).await?;
+    rebuild(run, origin, settings, &chats, &affected, &mut syncs, stats).await?;
     // No traversal failure authorizes any sweep. Recheck retention and identity immediately
     // before destructive commits, even when the final change page was empty.
-    archive.recheck(beginning).await?;
+    origin.recheck(beginning).await?;
     for sync in syncs.iter().copied().chain(root_sync) {
-        archive.recheck(beginning).await?;
+        origin.recheck(beginning).await?;
         stats.deleted += run.api.commit_sync(sync).await?.deleted;
     }
     run.log.line(format!(
@@ -473,9 +506,9 @@ fn metadata_changes<C: PartialEq>(
         .collect()
 }
 
-async fn rebuild<A: ChatArchive>(
+async fn rebuild<A: ChatOrigin>(
     run: &Run,
-    archive: &A,
+    origin: &A,
     settings: &Settings,
     chats: &BTreeMap<String, A::Chat>,
     affected: &BTreeSet<String>,
@@ -489,7 +522,7 @@ async fn rebuild<A: ChatArchive>(
             .get(id)
             .filter(|chat| A::indexable(chat) && settings.allows(id))
         {
-            archive.ingest_chat(run, chat, stats).await?;
+            origin.ingest_chat(run, chat, stats).await?;
         }
     }
     Ok(())
