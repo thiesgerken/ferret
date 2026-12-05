@@ -108,7 +108,9 @@ for attempt in $(seq 1 100); do
 done
 
 # The same homeserver settings as the development Compose's tuwunel, without federation or any
-# outbound request. Direct I/O is off because the sandbox's build directory may be a tmpfs.
+# outbound request. Direct I/O is off because the sandbox's build directory may be a tmpfs. The
+# sandbox has no /etc/resolv.conf, which tuwunel refuses to start without unless it gets
+# nameservers of its own; without federation it never asks them.
 TUWUNEL_SERVER_NAME=example.org \
   TUWUNEL_DATABASE_PATH="$check_state/tuwunel" \
   TUWUNEL_ADDRESS=127.0.0.1 \
@@ -117,6 +119,7 @@ TUWUNEL_SERVER_NAME=example.org \
   TUWUNEL_REGISTRATION_TOKEN=ferret-test \
   TUWUNEL_ALLOW_FEDERATION=false \
   TUWUNEL_TRUSTED_SERVERS='[]' \
+  TUWUNEL_DNS_SERVERS='["127.0.0.1"]' \
   TUWUNEL_CREATE_ADMIN_ROOM=false \
   TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX= \
   TUWUNEL_LOG_COLORS=false \
