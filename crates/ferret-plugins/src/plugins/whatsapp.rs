@@ -44,15 +44,6 @@ pub struct WhatsAppConfig {
     block_chats: BTreeSet<String>,
 }
 
-#[derive(Debug)]
-struct Expired;
-impl std::fmt::Display for Expired {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("WhatsApp journal checkpoint expired")
-    }
-}
-impl std::error::Error for Expired {}
-
 struct ArchiveClient {
     http: reqwest::Client,
     url: String,
@@ -81,7 +72,7 @@ impl ArchiveClient {
             .await
             .map_err(|_| "WhatsApp archive request failed")?;
         if response.status() == reqwest::StatusCode::GONE {
-            return Err(Box::new(Expired));
+            return Err(Box::new(chat::Expired));
         }
         if !response.status().is_success() {
             return Err(format!("WhatsApp archive returned HTTP {}; check API availability, credential and archive identity", response.status()).into());
@@ -109,11 +100,11 @@ impl ArchiveClient {
 
 impl ChatArchive for ArchiveClient {
     type Chat = Chat;
+    type Checkpoint = i64;
 
-    async fn journal(&self) -> Result<Journal, PluginError> {
+    async fn journal(&self) -> Result<Journal<i64>, PluginError> {
         let archive = self.archive().await?;
         Ok(Journal {
-            floor: archive.floor,
             high: archive.high,
             collector: format!(
                 "collector status {}, last successful collector sync {:?}",
@@ -150,7 +141,8 @@ impl ChatArchive for ArchiveClient {
         }
     }
 
-    async fn changes(&self, mut after: i64, through: i64) -> Result<BTreeSet<String>, PluginError> {
+    async fn changes(&self, after: &i64, through: &i64) -> Result<BTreeSet<String>, PluginError> {
+        let (mut after, through) = (*after, *through);
         let mut affected = BTreeSet::new();
         loop {
             let page: ChangesPage = self
@@ -203,7 +195,7 @@ impl ChatArchive for ArchiveClient {
     }
 
     /// An empty drain still sends the pinned `store_id` and gets 410 once the range expired.
-    async fn recheck(&self, checkpoint: i64) -> Result<(), PluginError> {
+    async fn recheck(&self, checkpoint: &i64) -> Result<(), PluginError> {
         self.changes(checkpoint, checkpoint).await.map(drop)
     }
 
@@ -282,7 +274,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
     let previous = if run.state == json!({}) {
         None
     } else {
-        let cursor: Cursor<Chat> = serde_json::from_value(run.state.clone())
+        let cursor: Cursor<Chat, i64> = serde_json::from_value(run.state.clone())
             .map_err(|_| "WhatsApp saved cursor is invalid")?;
         match cursor.version {
             1 => return Err("WhatsApp cursor uses the old index layout; delete/recreate the WhatsApp connection to rebuild the flat index (indexed documents and remembered exclusions will be cleared; the native archive is untouched)".into()),
@@ -295,7 +287,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         }
     };
     let mut stats = RunStats::default();
-    match chat::reconcile(
+    let state = chat::reconcile(
         run,
         &client,
         &settings,
@@ -303,19 +295,8 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         CURSOR_VERSION,
         &mut stats,
     )
-    .await
-    {
-        Err(error) if error.is::<Expired>() => {
-            run.log.line("Journal replay range expired; restarting authoritative local-archive reconciliation (lost replay range)");
-            let state =
-                chat::reconcile(run, &client, &settings, None, CURSOR_VERSION, &mut stats).await?;
-            Ok(Outcome { state, stats })
-        }
-        result => Ok(Outcome {
-            state: result?,
-            stats,
-        }),
-    }
+    .await?;
+    Ok(Outcome { state, stats })
 }
 
 fn shared_chat(chat: &Chat) -> chat::Chat<'_> {

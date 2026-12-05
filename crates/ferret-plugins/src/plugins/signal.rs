@@ -87,8 +87,9 @@ impl ArchiveClient {
 
 impl ChatArchive for ArchiveClient {
     type Chat = Chat;
+    type Checkpoint = i64;
 
-    async fn journal(&self) -> Result<Journal, PluginError> {
+    async fn journal(&self) -> Result<Journal<i64>, PluginError> {
         let archive: Archive = self.get("/v1/archive", &[]).await?;
         if archive.store_id != self.expected_store_id {
             return Err("Signal chat archive does not match expected_store_id; inspect the authenticated chat archive before deliberately updating the connection configuration".into());
@@ -107,8 +108,6 @@ impl ChatArchive for ArchiveClient {
                 at.format("%Y-%m-%d %H:%M:%S UTC").to_string()
             });
         Ok(Journal {
-            // The journal is never pruned.
-            floor: 0,
             high: archive.high,
             collector: format!("collector status {status}, last received envelope {last_received}"),
         })
@@ -143,7 +142,8 @@ impl ChatArchive for ArchiveClient {
     }
 
     /// Every change is a reason to rebuild its chat from the chat archive's current state.
-    async fn changes(&self, mut after: i64, through: i64) -> Result<BTreeSet<String>, PluginError> {
+    async fn changes(&self, after: &i64, through: &i64) -> Result<BTreeSet<String>, PluginError> {
+        let (mut after, through) = (*after, *through);
         let mut affected = BTreeSet::new();
         loop {
             let page: ChangesPage = self
@@ -182,7 +182,7 @@ impl ChatArchive for ArchiveClient {
     }
 
     /// An empty drain still sends the pinned `store_id`, which a replaced chat archive rejects.
-    async fn recheck(&self, checkpoint: i64) -> Result<(), PluginError> {
+    async fn recheck(&self, checkpoint: &i64) -> Result<(), PluginError> {
         self.changes(checkpoint, checkpoint).await.map(drop)
     }
 
@@ -260,7 +260,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
     let previous = if run.state == json!({}) {
         None
     } else {
-        let cursor: Cursor<Chat> = serde_json::from_value(run.state.clone())
+        let cursor: Cursor<Chat, i64> = serde_json::from_value(run.state.clone())
             .map_err(|_| "Signal saved cursor is invalid")?;
         if cursor.version != CURSOR_VERSION {
             return Err("Signal saved cursor version is unsupported".into());
