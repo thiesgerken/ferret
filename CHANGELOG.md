@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.41.4 (2026-12-05)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade all routine dependency updates
+
 ## v0.41.3 (2026-12-05)
 
 ### 👷 Add or update CI build system
