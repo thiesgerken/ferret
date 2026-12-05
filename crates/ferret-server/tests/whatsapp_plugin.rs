@@ -548,7 +548,7 @@ async fn configured_pin_survives_failed_runs_and_deliberate_edit_reconciles_repl
         .await
         .unwrap();
     assert_eq!(
-        saved["settings"]["expected_store_id"],
+        saved["settings"]["identity"],
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     );
 
