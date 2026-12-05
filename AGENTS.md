@@ -79,9 +79,9 @@ docker-compose.yml   development only, the deployment is the Helm chart
 `ci.yml` calls `nix-verify.yml`, which realizes `ciBuilds.x86_64-linux` and smokes the hardened
 runtime images. `publish-pr.yml` publishes verified PR images/charts with `pr<N>` and SHA tags.
 `release.yml` releases every push to `main` with Presswerk (declared in the flake's
-`presswerk.default`): the push run prepares and pushes the release commit, the dispatched
-candidate run verifies it with `nix-verify.yml` and publishes tag, images, chart and GitHub
-Release from Cachix. Publishing tools run from trusted refs; untrusted PRs do not receive
+`presswerk.default`): the push run prepares and pushes the release commit, verifies it with
+`nix-verify.yml` and publishes tag, images, chart and GitHub Release from Cachix. Dispatching
+the workflow with a release commit as `candidate` repeats verification and publication. Publishing tools run from trusted refs; untrusted PRs do not receive
 publishing credentials or write the trusted cache.
 
 ## Conventions
