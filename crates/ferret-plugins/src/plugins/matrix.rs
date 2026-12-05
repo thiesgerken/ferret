@@ -227,9 +227,16 @@ impl Homeserver {
                 "m.room.name" => room.name = text("name"),
                 "m.room.encryption" => room.encrypted = true,
                 "m.room.create" => room.space = event.content["type"] == "m.space",
-                // ponytail: of several bridge events, whichever the homeserver lists first wins;
-                // a portal of two bridges is unheard of.
-                "m.bridge" if room.network.is_none() => {
+                // Empty content is cleared state: the room is no longer a portal. Of several bridge
+                // events, whichever the homeserver lists first wins (ponytail: a portal of two
+                // bridges is unheard of).
+                "m.bridge"
+                    if room.network.is_none()
+                        && event
+                            .content
+                            .as_object()
+                            .is_some_and(|content| !content.is_empty()) =>
+                {
                     let network = event.content["protocol"]["id"]
                         .as_str()
                         .ok_or("Matrix bridge state lacks its protocol ID")?;

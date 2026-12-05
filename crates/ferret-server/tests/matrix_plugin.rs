@@ -248,8 +248,21 @@ async fn joined_rooms_become_segments_by_network_until_the_account_leaves(pool: 
     homeserver
         .send(&ghost2, &bridged_direct, "Direct over the bridge")
         .await;
-    // An unnamed native group: titled with its room ID.
+    // An unnamed group, no longer a portal since its bridge state was cleared: native, titled
+    // with its room ID.
     let unnamed = homeserver.room(&me, &[&alice, &ghost], json!({})).await;
+    homeserver
+        .state(
+            &me,
+            &unnamed,
+            "m.bridge",
+            "whatsapp",
+            bridge("whatsapp", &bot),
+        )
+        .await;
+    homeserver
+        .state(&me, &unnamed, "m.bridge", "whatsapp", json!({}))
+        .await;
     homeserver.send(&alice, &unnamed, "Unnamed group").await;
     let encryption = json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
     let encrypted = homeserver
@@ -311,10 +324,9 @@ async fn joined_rooms_become_segments_by_network_until_the_account_leaves(pool: 
     let ghost2_name = ghost2.user_id[1..].split(':').next().unwrap();
     assert_eq!(bridged_direct_docs[0].title.as_deref(), Some(ghost2_name));
 
-    assert_eq!(
-        in_room(&docs, &unnamed)[0].title.as_deref(),
-        Some(unnamed.as_str())
-    );
+    let unnamed_docs = in_room(&docs, &unnamed);
+    assert_eq!(unnamed_docs[0].title.as_deref(), Some(unnamed.as_str()));
+    assert_eq!(unnamed_docs[0].source, "chat/matrix/native");
 
     // Every run is a full one: nothing changed, nothing is put again.
     due(&server, &id).await;
