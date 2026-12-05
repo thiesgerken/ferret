@@ -1,6 +1,44 @@
 # CHANGELOG
 
 
+## v0.42.0 (2026-12-05)
+
+### ✨ Introduce new features
+
+- feat(compose): make Compose a single-host deployment
+- feat(dev): serve the embedding model with llama.cpp
+- feat(dev): run ParadeDB and tuwunel in containers on macOS
+- feat(dev): add the process-compose dev stack
+- feat(nix): pin pg_search for aarch64-darwin
+- feat(server): make the listen addresses configurable
+
+### 🐛 Fix a bug
+
+- fix(dev): put the stack number into the instance name
+- fix(dev): keep Dovecot's sockets in the temporary directory
+
+### ♻️ Refactor code
+
+- refactor(nix): run the check services from shared scripts
+
+### ⏪️ Revert changes
+
+- revert(nix): drop the aarch64-darwin pg_search pin
+
+### 🔧 Add or update configuration files
+
+- chore(dev): point the frontend dev server and demo seed at the dev stack
+
+### 📝 Add or update documentation
+
+- docs: list the Compose secrets, drop the demo overlay row
+- docs: use an example domain in the API examples
+- docs(dev): point tests, sqlx and the atlas export at the dev stack
+
+### 🚧 Work in progress
+
+- wip(dev): start the dev stack integration branch
+
 ## v0.41.5 (2026-12-05)
 
 ### 👷 Add or update CI build system
