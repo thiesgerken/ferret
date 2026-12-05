@@ -112,6 +112,8 @@ services:
       # suffix, both visible to the plugin's tests.
       TUWUNEL_CREATE_ADMIN_ROOM: "false"
       TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ""
+      # A `/sync` without news would otherwise wait at least 5 s, whatever timeout it asks for.
+      TUWUNEL_CLIENT_SYNC_TIMEOUT_MIN: "0"
       TUWUNEL_LOG_COLORS: "false"
     ports:
       - "127.0.0.1:8008:8008"

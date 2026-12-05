@@ -5,25 +5,38 @@ mod content;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use ferret_api::internal::RunStats;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::Url;
+use reqwest::{StatusCode, Url};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{
+    Deserialize, Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::{Map, Value, json};
 
 use super::{
     Outcome, PluginError, Run,
-    chat::{self, ChatOrigin, Journal, Segments, Settings},
+    chat::{self, Changes, ChatOrigin, Cursor, Segments, Settings},
 };
 use content::{Classified, Content, Event, classify};
 
 pub const NAME: &str = "matrix";
 const MAX_REQUESTS: usize = 20_000;
 const CURSOR_VERSION: u32 = 1;
+/// A `/sync` filter that leaves out every room: what it returns is just the current token.
+const HEAD_FILTER: &str =
+    r#"{"room":{"rooms":[]},"presence":{"types":[]},"account_data":{"types":[]}}"#;
+/// A `/sync` filter that keeps each room's part of the response small: it only has to tell
+/// which rooms changed, never what they contain. Left rooms are left out by default, but a leave
+/// is a change.
+const CHANGES_FILTER: &str = r#"{"room":{"include_leave":true,"timeline":{"limit":1},"state":{"lazy_load_members":true},"ephemeral":{"types":[]},"account_data":{"types":[]}},"presence":{"types":[]},"account_data":{"types":[]}}"#;
 /// Events per `/messages` page; homeservers cap it lower if they want.
 const PAGE_EVENTS: &str = "1000";
 /// The sub-source of rooms without a bridge.
@@ -59,7 +72,7 @@ pub struct MatrixConfig {
 }
 
 /// A joined room as its current state describes it.
-#[derive(PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Room {
     id: String,
     name: Option<String>,
@@ -72,7 +85,7 @@ struct Room {
     members: BTreeMap<String, Member>,
 }
 
-#[derive(PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Member {
     name: Option<String>,
     joined: bool,
@@ -138,6 +151,42 @@ struct StateEvent {
 }
 
 #[derive(Deserialize)]
+struct SyncResponse {
+    next_batch: String,
+    #[serde(default)]
+    rooms: SyncRooms,
+}
+
+#[derive(Default, Deserialize)]
+struct SyncRooms {
+    #[serde(default)]
+    join: BTreeMap<String, JoinedRoom>,
+    #[serde(default)]
+    leave: BTreeMap<String, IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct JoinedRoom {
+    #[serde(default)]
+    timeline: SyncEvents,
+    #[serde(default)]
+    state: SyncEvents,
+}
+
+impl JoinedRoom {
+    /// Whether anything happened in the room, rather than only to its counters.
+    fn changed(&self) -> bool {
+        !self.timeline.events.is_empty() || !self.state.events.is_empty()
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct SyncEvents {
+    #[serde(default)]
+    events: Vec<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
 struct MessagesPage {
     chunk: Vec<Event>,
     end: Option<String>,
@@ -150,6 +199,8 @@ struct Homeserver {
     access_token: String,
     expected_user_id: String,
     requests: AtomicUsize,
+    /// The rooms this run rebuilt, for the run log.
+    rebuilt: Mutex<BTreeSet<String>>,
 }
 
 impl Homeserver {
@@ -158,6 +209,14 @@ impl Homeserver {
         path: &[&str],
         params: &[(&str, &str)],
     ) -> Result<T, PluginError> {
+        Self::json(self.request(path, params).await?).await
+    }
+
+    async fn request(
+        &self,
+        path: &[&str],
+        params: &[(&str, &str)],
+    ) -> Result<reqwest::Response, PluginError> {
         if self.requests.fetch_add(1, Ordering::Relaxed) >= MAX_REQUESTS {
             return Err("Matrix request budget exhausted; no sweep".into());
         }
@@ -166,14 +225,17 @@ impl Homeserver {
             .expect("an HTTP(S) URL has path segments")
             .extend(["_matrix", "client", "v3"])
             .extend(path);
-        let response = self
+        Ok(self
             .http
             .get(url)
             .bearer_auth(&self.access_token)
             .query(params)
             .send()
             .await
-            .map_err(|_| "Matrix homeserver request failed")?;
+            .map_err(|_| "Matrix homeserver request failed")?)
+    }
+
+    async fn json<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, PluginError> {
         let status = response.status();
         if !status.is_success() {
             let errcode = response
@@ -188,6 +250,22 @@ impl Homeserver {
             .json()
             .await
             .map_err(|_| "Matrix homeserver returned invalid data".into())
+    }
+
+    /// The current sync token, with the rooms changed since `since`, if given.
+    async fn sync(&self, since: Option<&str>) -> Result<SyncResponse, PluginError> {
+        let filter = if since.is_some() {
+            CHANGES_FILTER
+        } else {
+            HEAD_FILTER
+        };
+        let mut params = vec![("timeout", "0"), ("filter", filter)];
+        params.extend(since.map(|since| ("since", since)));
+        let response = self.request(&["sync"], &params).await?;
+        if rejects_token(since.is_some(), response.status()) {
+            return Err(Box::new(chat::Expired));
+        }
+        Self::json(response).await
     }
 
     /// Fails unless the token belongs to `expected_user_id`, so a token of another account never
@@ -260,33 +338,55 @@ impl Homeserver {
 
 impl ChatOrigin for Homeserver {
     type Chat = Room;
-    // ponytail: no change journal yet, so every run is a full one. `/sync` becomes the journal,
-    // with its token as the checkpoint, once runs go incremental.
-    type Checkpoint = ();
+    /// A `/sync` token: the change journal is `/sync` itself.
+    type Checkpoint = String;
 
-    async fn journal(&self) -> Result<Journal<()>, PluginError> {
+    /// Joined rooms with timeline or state events since `after` changed, and so did the rooms
+    /// the account left.
+    async fn changes(&self, after: Option<&String>) -> Result<Changes<String>, PluginError> {
         self.whoami().await?;
-        Ok(Journal {
-            high: (),
+        let sync = self.sync(after.map(String::as_str)).await?;
+        let changed = sync
+            .rooms
+            .join
+            .into_iter()
+            .filter(|(_, room)| room.changed())
+            .map(|(id, _)| id);
+        Ok(Changes {
+            high: sync.next_batch,
+            chats: changed.chain(sync.rooms.leave.into_keys()).collect(),
             status: format!("Matrix account {}", self.expected_user_id),
         })
     }
 
-    async fn chats(&self) -> Result<BTreeMap<String, Room>, PluginError> {
+    /// Reads the state of the joined rooms that changed or are new, and takes the others from
+    /// `previous`.
+    async fn chats(
+        &self,
+        previous: Option<&BTreeMap<String, Room>>,
+        changed: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Room>, PluginError> {
+        if let Some(previous) = previous
+            && changed.is_empty()
+        {
+            return Ok(previous.clone());
+        }
         let joined: JoinedRooms = self.get(&["joined_rooms"], &[]).await?;
         let mut rooms = BTreeMap::new();
         for id in joined.joined_rooms {
-            let room = self.room(id.clone()).await?;
+            let unchanged = previous
+                .and_then(|previous| previous.get(&id))
+                .filter(|_| !changed.contains(&id));
+            let room = match unchanged {
+                Some(room) => room.clone(),
+                None => self.room(id.clone()).await?,
+            };
             rooms.insert(id, room);
         }
         Ok(rooms)
     }
 
-    async fn changes(&self, _: &(), _: &()) -> Result<BTreeSet<String>, PluginError> {
-        Ok(BTreeSet::new())
-    }
-
-    async fn recheck(&self, _: &()) -> Result<(), PluginError> {
+    async fn recheck(&self, _: &String) -> Result<(), PluginError> {
         self.whoami().await
     }
 
@@ -304,6 +404,10 @@ impl ChatOrigin for Homeserver {
         room: &Room,
         stats: &mut RunStats,
     ) -> Result<(), PluginError> {
+        self.rebuilt
+            .lock()
+            .expect("the rebuilt rooms' lock")
+            .insert(room.id.clone());
         let account = self.expected_user_id.as_str();
         let kind = if room.direct(account) {
             "direct"
@@ -397,6 +501,19 @@ fn messages<'a>(room: &Room, account: &str, events: &'a [Event]) -> Vec<chat::Me
         .collect()
 }
 
+/// Whether a `/sync` response rejects its `since` token. Only one with a token can: a full
+/// reconciliation's first `/sync` has none and fails the run on any error. Its drain's `/sync`
+/// has one, and a rejection there fails the run because the shared reconciliation restarts only
+/// once, so a client error never loops.
+fn rejects_token(with_since: bool, status: StatusCode) -> bool {
+    with_since
+        && status.is_client_error()
+        && !matches!(
+            status,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        )
+}
+
 fn permalink(room: &str, event: &str) -> String {
     format!(
         "https://matrix.to/#/{}/{}",
@@ -424,25 +541,37 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         access_token: config.access_token,
         expected_user_id: settings.identity.clone(),
         requests: AtomicUsize::new(0),
+        rebuilt: Mutex::default(),
+    };
+    let previous = if run.state == json!({}) {
+        None
+    } else {
+        let cursor: Cursor<Room, String> = serde_json::from_value(run.state.clone())
+            .map_err(|_| "Matrix saved cursor is invalid")?;
+        if cursor.version != CURSOR_VERSION {
+            return Err("Matrix saved cursor version is unsupported".into());
+        }
+        Some(cursor)
     };
     let mut stats = RunStats::default();
     let cursor = chat::reconcile(
         run,
         &homeserver,
         &settings,
-        None,
+        previous.as_ref(),
         CURSOR_VERSION,
         &mut stats,
     )
     .await?;
-    let rooms = cursor.chats.values();
     run.log.line(format!(
         "{} rooms, {} encrypted rooms skipped, {} rooms rebuilt",
-        rooms.len(),
-        rooms.clone().filter(|room| room.encrypted).count(),
-        rooms
-            .filter(|room| Homeserver::indexable(room) && settings.allows(&room.id))
-            .count()
+        cursor.chats.len(),
+        cursor.chats.values().filter(|room| room.encrypted).count(),
+        homeserver
+            .rebuilt
+            .lock()
+            .expect("the rebuilt rooms' lock")
+            .len()
     ));
     Ok(Outcome {
         state: serde_json::to_value(cursor)?,
@@ -506,6 +635,22 @@ mod tests {
             room.sender(ME, "@stranger:example.org"),
             "@stranger:example.org"
         );
+    }
+
+    #[test]
+    fn only_a_sync_from_a_token_can_reject_it() {
+        assert!(rejects_token(true, StatusCode::BAD_REQUEST));
+        assert!(rejects_token(true, StatusCode::NOT_FOUND));
+        // A full reconciliation's first sync fails the run instead of restarting it.
+        assert!(!rejects_token(false, StatusCode::BAD_REQUEST));
+        for status in [
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
+            assert!(!rejects_token(true, status), "{status}");
+        }
     }
 
     #[test]
