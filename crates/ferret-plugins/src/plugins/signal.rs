@@ -17,7 +17,7 @@ use serde_json::{Map, json};
 
 use super::{
     Outcome, PluginError, Run,
-    chat::{self, ChatArchive, Cursor, Journal, Segments, Settings},
+    chat::{self, ChatOrigin, Cursor, Journal, Segments, Settings},
 };
 
 pub const NAME: &str = "signal";
@@ -85,7 +85,7 @@ impl ArchiveClient {
     }
 }
 
-impl ChatArchive for ArchiveClient {
+impl ChatOrigin for ArchiveClient {
     type Chat = Chat;
     type Checkpoint = i64;
 
