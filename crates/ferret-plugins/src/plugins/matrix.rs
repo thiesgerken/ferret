@@ -475,7 +475,6 @@ mod tests {
             .unwrap()
             .joined = false;
         assert!(room.direct(ME));
-        // A member who left keeps the display name they had.
         assert_eq!(room.sender(ME, "@whatsapp_2:example.org"), "Bob");
         assert_eq!(room.sender(ME, ME), "Me");
         assert_eq!(
