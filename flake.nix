@@ -136,7 +136,7 @@
             p.pkgs.runCommand "ferret-helm"
               {
                 nativeBuildInputs = [ p.pkgs.kubernetes-helm ];
-                src = nixpkgs.lib.fileset.toSource {
+                src = (import ./nix/version-stable.nix { inherit (p) pkgs; }).toSource {
                   root = ./.;
                   fileset = nixpkgs.lib.fileset.unions [
                     ./charts
