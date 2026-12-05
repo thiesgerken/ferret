@@ -90,6 +90,34 @@ services:
     volumes:
       - ./docker/dovecot-test.conf:/etc/dovecot/conf.d/ferret-test.conf:ro
 
+  # Only for testing the Matrix plugin: a throwaway homeserver for its tests (see
+  # .cargo/config.toml), and for trying the plugin by hand with homeserver URL
+  # `http://tuwunel:8008`. Accounts register with the registration token `ferret-test`. Rooms
+  # live only in the container. Scaled to 0 so a plain `docker compose up` leaves it out, start it
+  # with `--scale tuwunel=1`.
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel:v1.9.4@sha256:0e86c6164d6c9f5b60291938eb61ad8395021c37fe58d47a963ea7edddbedaec
+    deploy:
+      replicas: 0
+    environment:
+      TUWUNEL_SERVER_NAME: example.org
+      TUWUNEL_DATABASE_PATH: /tmp/tuwunel
+      TUWUNEL_ADDRESS: 0.0.0.0
+      TUWUNEL_PORT: "8008"
+      TUWUNEL_ALLOW_REGISTRATION: "true"
+      TUWUNEL_REGISTRATION_TOKEN: ferret-test
+      TUWUNEL_ALLOW_FEDERATION: "false"
+      TUWUNEL_TRUSTED_SERVERS: "[]"
+      # The first account would otherwise join an admin room, and display names would get a
+      # suffix, both visible to the plugin's tests.
+      TUWUNEL_CREATE_ADMIN_ROOM: "false"
+      TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ""
+      # A `/sync` without news would otherwise wait at least 5 s, whatever timeout it asks for.
+      TUWUNEL_CLIENT_SYNC_TIMEOUT_MIN: "0"
+      TUWUNEL_LOG_COLORS: "false"
+    ports:
+      - "127.0.0.1:8008:8008"
+
   # The embedding models' endpoints (docker/ferret.yaml): tei computes Qwen3 for queries and the
   # embed pump.
   tei: &tei

@@ -24,6 +24,7 @@ mod imap_plugin;
 mod inventory;
 mod judgments;
 mod karakeep_plugin;
+mod matrix_plugin;
 mod mcp;
 mod mealie_plugin;
 mod model_registry;

@@ -123,6 +123,7 @@ let
       postgres
       pkgs.dovecot
       pkgs.git
+      pkgs.matrix-tuwunel
       tools.sqlx
     ];
     SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";

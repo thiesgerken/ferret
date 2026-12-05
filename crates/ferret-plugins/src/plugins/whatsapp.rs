@@ -15,7 +15,7 @@ use serde_json::{Map, json};
 
 use super::{
     Outcome, PluginError, Run,
-    chat::{self, ChatArchive, Cursor, Journal, Segments, Settings},
+    chat::{self, Changes, ChatOrigin, Cursor, Segments, Settings},
 };
 
 pub const NAME: &str = "whatsapp";
@@ -43,15 +43,6 @@ pub struct WhatsAppConfig {
     #[schemars(extend("x-ferret-preserve-credentials" = true))]
     block_chats: BTreeSet<String>,
 }
-
-#[derive(Debug)]
-struct Expired;
-impl std::fmt::Display for Expired {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("WhatsApp journal checkpoint expired")
-    }
-}
-impl std::error::Error for Expired {}
 
 struct ArchiveClient {
     http: reqwest::Client,
@@ -81,7 +72,7 @@ impl ArchiveClient {
             .await
             .map_err(|_| "WhatsApp archive request failed")?;
         if response.status() == reqwest::StatusCode::GONE {
-            return Err(Box::new(Expired));
+            return Err(Box::new(chat::Expired));
         }
         if !response.status().is_success() {
             return Err(format!("WhatsApp archive returned HTTP {}; check API availability, credential and archive identity", response.status()).into());
@@ -105,24 +96,19 @@ impl ArchiveClient {
         }
         Ok(archive)
     }
-}
 
-impl ChatArchive for ArchiveClient {
-    type Chat = Chat;
-
-    async fn journal(&self) -> Result<Journal, PluginError> {
+    async fn journal(&self) -> Result<(i64, String), PluginError> {
         let archive = self.archive().await?;
-        Ok(Journal {
-            floor: archive.floor,
-            high: archive.high,
-            collector: format!(
-                "collector status {}, last successful collector sync {:?}",
+        Ok((
+            archive.high,
+            format!(
+                "Local archive only; collector status {}, last successful collector sync {:?}",
                 archive.collector_status, archive.last_sync_at
             ),
-        })
+        ))
     }
 
-    async fn chats(&self) -> Result<BTreeMap<String, Chat>, PluginError> {
+    async fn inventory(&self) -> Result<BTreeMap<String, Chat>, PluginError> {
         let mut chats = BTreeMap::new();
         let mut after = String::new();
         loop {
@@ -150,7 +136,7 @@ impl ChatArchive for ArchiveClient {
         }
     }
 
-    async fn changes(&self, mut after: i64, through: i64) -> Result<BTreeSet<String>, PluginError> {
+    async fn drain(&self, mut after: i64, through: i64) -> Result<BTreeSet<String>, PluginError> {
         let mut affected = BTreeSet::new();
         loop {
             let page: ChangesPage = self
@@ -197,14 +183,40 @@ impl ChatArchive for ArchiveClient {
             }
         }
     }
+}
+
+impl ChatOrigin for ArchiveClient {
+    type Chat = Chat;
+    type Checkpoint = i64;
+
+    async fn changes(&self, after: Option<&i64>) -> Result<Changes<i64>, PluginError> {
+        let (high, status) = self.journal().await?;
+        let chats = match after {
+            Some(after) => self.drain(*after, high).await?,
+            None => BTreeSet::new(),
+        };
+        Ok(Changes {
+            high,
+            chats,
+            status,
+        })
+    }
+
+    async fn chats(
+        &self,
+        _: Option<&BTreeMap<String, Chat>>,
+        _: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Chat>, PluginError> {
+        self.inventory().await
+    }
 
     fn indexable(chat: &Chat) -> bool {
         matches!(chat.kind.as_str(), "dm" | "group") && chat.jid != "status@broadcast"
     }
 
     /// An empty drain still sends the pinned `store_id` and gets 410 once the range expired.
-    async fn recheck(&self, checkpoint: i64) -> Result<(), PluginError> {
-        self.changes(checkpoint, checkpoint).await.map(drop)
+    async fn recheck(&self, checkpoint: &i64) -> Result<(), PluginError> {
+        self.drain(*checkpoint, *checkpoint).await.map(drop)
     }
 
     async fn ingest_chat(
@@ -268,7 +280,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
     )?;
     let settings = Settings {
         url,
-        expected_store_id: config.expected_store_id,
+        identity: config.expected_store_id,
         allow_chats: config.allow_chats,
         block_chats: config.block_chats,
     };
@@ -276,13 +288,13 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         http: chat::http_client()?,
         url: settings.url.clone(),
         token: config.token,
-        expected_store_id: settings.expected_store_id.clone(),
+        expected_store_id: settings.identity.clone(),
         requests: AtomicUsize::new(0),
     };
     let previous = if run.state == json!({}) {
         None
     } else {
-        let cursor: Cursor<Chat> = serde_json::from_value(run.state.clone())
+        let cursor: Cursor<Chat, i64> = serde_json::from_value(run.state.clone())
             .map_err(|_| "WhatsApp saved cursor is invalid")?;
         match cursor.version {
             1 => return Err("WhatsApp cursor uses the old index layout; delete/recreate the WhatsApp connection to rebuild the flat index (indexed documents and remembered exclusions will be cleared; the native archive is untouched)".into()),
@@ -295,7 +307,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         }
     };
     let mut stats = RunStats::default();
-    match chat::reconcile(
+    let state = chat::reconcile(
         run,
         &client,
         &settings,
@@ -303,19 +315,11 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         CURSOR_VERSION,
         &mut stats,
     )
-    .await
-    {
-        Err(error) if error.is::<Expired>() => {
-            run.log.line("Journal replay range expired; restarting authoritative local-archive reconciliation (lost replay range)");
-            let state =
-                chat::reconcile(run, &client, &settings, None, CURSOR_VERSION, &mut stats).await?;
-            Ok(Outcome { state, stats })
-        }
-        result => Ok(Outcome {
-            state: result?,
-            stats,
-        }),
-    }
+    .await?;
+    Ok(Outcome {
+        state: serde_json::to_value(state)?,
+        stats,
+    })
 }
 
 fn shared_chat(chat: &Chat) -> chat::Chat<'_> {
@@ -335,6 +339,7 @@ fn shared_message<'m>(chat: &chat::Chat, message: &'m Message) -> chat::Message<
             .filter(|text| !text.is_empty())
             .or(message.display_text.as_deref()),
         segment_meta: Map::from_iter([("first_message_rowid".to_owned(), json!(message.rowid))]),
+        url: None,
     }
 }
 

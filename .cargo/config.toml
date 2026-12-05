@@ -5,6 +5,9 @@ DATABASE_URL = "postgres://ferret:ferret@localhost:5439/ferret"
 # The development Compose Dovecot, scaled to zero until explicitly enabled. Each test uses its
 # own mailbox. Nix checks override this with disposable sandbox-local Dovecot.
 FERRET_TEST_IMAP = "localhost:3143"
+# The development Compose tuwunel, scaled to zero until explicitly enabled. Each test registers its
+# own accounts. Nix checks override this with a disposable sandbox-local tuwunel.
+FERRET_TEST_MATRIX = "http://localhost:8008"
 # Queries are checked against the metadata in .sqlx, so building needs no database. After changing
 # a query or a migration, regenerate it with `cargo sqlx prepare --workspace` (see AGENTS.md).
 SQLX_OFFLINE = "true"

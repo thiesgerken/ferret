@@ -17,7 +17,7 @@ use serde_json::{Map, json};
 
 use super::{
     Outcome, PluginError, Run,
-    chat::{self, ChatArchive, Cursor, Journal, Segments, Settings},
+    chat::{self, Changes, ChatOrigin, Cursor, Segments, Settings},
 };
 
 pub const NAME: &str = "signal";
@@ -83,12 +83,8 @@ impl ArchiveClient {
             .await
             .map_err(|_| "Signal chat archive returned invalid data".into())
     }
-}
 
-impl ChatArchive for ArchiveClient {
-    type Chat = Chat;
-
-    async fn journal(&self) -> Result<Journal, PluginError> {
+    async fn journal(&self) -> Result<(i64, String), PluginError> {
         let archive: Archive = self.get("/v1/archive", &[]).await?;
         if archive.store_id != self.expected_store_id {
             return Err("Signal chat archive does not match expected_store_id; inspect the authenticated chat archive before deliberately updating the connection configuration".into());
@@ -106,15 +102,15 @@ impl ChatArchive for ArchiveClient {
             .map_or("never".to_owned(), |at| {
                 at.format("%Y-%m-%d %H:%M:%S UTC").to_string()
             });
-        Ok(Journal {
-            // The journal is never pruned.
-            floor: 0,
-            high: archive.high,
-            collector: format!("collector status {status}, last received envelope {last_received}"),
-        })
+        Ok((
+            archive.high,
+            format!(
+                "Local archive only; collector status {status}, last received envelope {last_received}"
+            ),
+        ))
     }
 
-    async fn chats(&self) -> Result<BTreeMap<String, Chat>, PluginError> {
+    async fn inventory(&self) -> Result<BTreeMap<String, Chat>, PluginError> {
         let mut chats = BTreeMap::new();
         let mut after = String::new();
         loop {
@@ -143,7 +139,7 @@ impl ChatArchive for ArchiveClient {
     }
 
     /// Every change is a reason to rebuild its chat from the chat archive's current state.
-    async fn changes(&self, mut after: i64, through: i64) -> Result<BTreeSet<String>, PluginError> {
+    async fn drain(&self, mut after: i64, through: i64) -> Result<BTreeSet<String>, PluginError> {
         let mut affected = BTreeSet::new();
         loop {
             let page: ChangesPage = self
@@ -180,10 +176,36 @@ impl ChatArchive for ArchiveClient {
             }
         }
     }
+}
+
+impl ChatOrigin for ArchiveClient {
+    type Chat = Chat;
+    type Checkpoint = i64;
+
+    async fn changes(&self, after: Option<&i64>) -> Result<Changes<i64>, PluginError> {
+        let (high, status) = self.journal().await?;
+        let chats = match after {
+            Some(after) => self.drain(*after, high).await?,
+            None => BTreeSet::new(),
+        };
+        Ok(Changes {
+            high,
+            chats,
+            status,
+        })
+    }
+
+    async fn chats(
+        &self,
+        _: Option<&BTreeMap<String, Chat>>,
+        _: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Chat>, PluginError> {
+        self.inventory().await
+    }
 
     /// An empty drain still sends the pinned `store_id`, which a replaced chat archive rejects.
-    async fn recheck(&self, checkpoint: i64) -> Result<(), PluginError> {
-        self.changes(checkpoint, checkpoint).await.map(drop)
+    async fn recheck(&self, checkpoint: &i64) -> Result<(), PluginError> {
+        self.drain(*checkpoint, *checkpoint).await.map(drop)
     }
 
     fn indexable(_: &Chat) -> bool {
@@ -246,7 +268,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
     )?;
     let settings = Settings {
         url,
-        expected_store_id: config.expected_store_id,
+        identity: config.expected_store_id,
         allow_chats: config.allow_chats,
         block_chats: config.block_chats,
     };
@@ -254,13 +276,13 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         http: chat::http_client()?,
         url: settings.url.clone(),
         token: config.token,
-        expected_store_id: settings.expected_store_id.clone(),
+        expected_store_id: settings.identity.clone(),
         requests: AtomicUsize::new(0),
     };
     let previous = if run.state == json!({}) {
         None
     } else {
-        let cursor: Cursor<Chat> = serde_json::from_value(run.state.clone())
+        let cursor: Cursor<Chat, i64> = serde_json::from_value(run.state.clone())
             .map_err(|_| "Signal saved cursor is invalid")?;
         if cursor.version != CURSOR_VERSION {
             return Err("Signal saved cursor version is unsupported".into());
@@ -277,7 +299,10 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         &mut stats,
     )
     .await?;
-    Ok(Outcome { state, stats })
+    Ok(Outcome {
+        state: serde_json::to_value(state)?,
+        stats,
+    })
 }
 
 fn shared_chat(chat: &Chat) -> chat::Chat<'_> {
@@ -322,6 +347,7 @@ fn shared_message(message: &Message) -> chat::Message<'_> {
             .collect(),
         body: message.text.as_deref().filter(|text| !text.is_empty()),
         segment_meta: Map::new(),
+        url: None,
     }
 }
 
