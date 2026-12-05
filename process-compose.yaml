@@ -1,0 +1,97 @@
+# Native dev stack, see docs/development.md#dev-stack. Run `process-compose up` inside the dev shell, which
+# exports this stack's ports (FERRET_DEV_*, PC_PORT_NUM) from FERRET_DEV_STACK in .env. State lives in
+# .dev-stack; delete it to start over.
+# ${VAR} is expanded by process-compose when it loads this file; $$VAR is left to the shell.
+version: "0.5"
+
+environment:
+  # Development values. Sign in as `admin` with the bootstrap password.
+  - FERRET_SESSION_SECRET=development session secret, not for production
+  - FERRET_WORKER_SECRET=development worker secret, not for production
+
+processes:
+  postgres:
+    command: |
+      : "$${FERRET_DEV_POSTGRES_PORT:?run process-compose inside the dev shell (nix develop)}"
+      exec bash scripts/services/postgres.sh .dev-stack/postgres ${FERRET_DEV_POSTGRES_PORT}
+    readiness_probe:
+      exec:
+        command: pg_isready -h 127.0.0.1 -p ${FERRET_DEV_POSTGRES_PORT}
+      period_seconds: 2
+      failure_threshold: 30
+
+  # For the IMAP plugin's tests and for trying the plugin by hand (server 127.0.0.1, port
+  # FERRET_DEV_IMAP_PORT, no TLS, any user name, password `pass`).
+  dovecot:
+    command: bash scripts/services/dovecot.sh .dev-stack/dovecot ${FERRET_DEV_IMAP_PORT}
+
+  # For the Matrix plugin's tests and for trying the plugin by hand (homeserver
+  # http://127.0.0.1:FERRET_DEV_MATRIX_PORT, registration token `ferret-test`).
+  tuwunel:
+    command: bash scripts/services/tuwunel.sh .dev-stack/tuwunel ${FERRET_DEV_MATRIX_PORT}
+
+  # No hot reload: restart the process after a change (it rebuilds first).
+  server:
+    command: |
+      cargo build -p ferret-server
+      mkdir -p .dev-stack
+      cat > .dev-stack/ferret.yaml <<EOF
+      embedding:
+        default: qwen3-embedding-0.6b
+        models:
+          - id: qwen3-embedding-0.6b
+            dimension: 1024
+            query_prefix: "Instruct: Given a search query, retrieve relevant passages from personal notes, documents and chats\nQuery: "
+            min_similarity: 0.42
+            embedding_api:
+              url: http://127.0.0.1:${FERRET_DEV_EMBEDDING_PORT}/v1
+              model: Qwen/Qwen3-Embedding-0.6B
+      EOF
+      exec target/debug/ferret
+    environment:
+      - FERRET_CONFIG_FILE=.dev-stack/ferret.yaml
+      - FERRET_DATABASE_URL=postgres://ferret@127.0.0.1:${FERRET_DEV_POSTGRES_PORT}/ferret
+      - FERRET_LISTEN_ADDR=127.0.0.1:${FERRET_DEV_SERVER_PORT}
+      - FERRET_INTERNAL_LISTEN_ADDR=127.0.0.1:${FERRET_DEV_INTERNAL_PORT}
+      - FERRET_BOOTSTRAP_PASSWORD=ferret-development
+      # base64 of "development config key, not prod"
+      - FERRET_CONFIG_KEY=ZGV2ZWxvcG1lbnQgY29uZmlnIGtleSwgbm90IHByb2Q=
+    depends_on:
+      postgres:
+        condition: process_healthy
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: ${FERRET_DEV_SERVER_PORT}
+        path: /healthz
+      period_seconds: 5
+      failure_threshold: 60
+
+  plugins:
+    command: |
+      cargo build -p ferret-plugins
+      exec target/debug/ferret-plugins
+    environment:
+      - FERRET_SERVER_URL=http://127.0.0.1:${FERRET_DEV_SERVER_PORT}
+      - FERRET_INTERNAL_URL=http://127.0.0.1:${FERRET_DEV_INTERNAL_PORT}
+    depends_on:
+      server:
+        condition: process_healthy
+
+  frontend:
+    command: |
+      [ -d node_modules ] || npm ci
+      exec npm run dev -- --hostname 127.0.0.1 --port ${FERRET_DEV_FRONTEND_PORT}
+    working_dir: ./frontend
+    environment:
+      - FERRET_SERVER_URL=http://127.0.0.1:${FERRET_DEV_SERVER_PORT}
+
+  # Never starts on its own: `process-compose process start demo` once the server is up.
+  demo:
+    command: bash scripts/demo-seed.sh
+    disabled: true
+    environment:
+      - FERRET_URL=http://127.0.0.1:${FERRET_DEV_FRONTEND_PORT}
+    depends_on:
+      server:
+        condition: process_healthy

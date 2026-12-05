@@ -12,7 +12,7 @@ nix develop
 
 With direnv and nix-direnv, run `direnv allow` once per checkout or worktree to load the same shell automatically.
 
-The shell includes Rust, Node (with npm), sqlx, Git, Helm and Skopeo. Compose v2.24.4 or newer provides the local service environment.
+The shell includes Rust, Node (with npm), sqlx, Git, Helm, Skopeo, and process-compose with the services of the [dev stack](#dev-stack).
 
 ## Repository map
 
@@ -83,42 +83,26 @@ embeddings from local Postgres or Kubernetes and serve a private snapshot on loc
 adjacent README covers prerequisites, commands, snapshot retention and production read load.
 This is separate from Explore and changes neither Ferret's schema nor its deployment.
 
-## Host iteration
+## Dev stack
 
-Inside `nix develop`, start the database and run the server:
+`process-compose up` in the dev shell runs a complete stack from the checkout: PostgreSQL with `pg_search` and `pgvector`, Dovecot and tuwunel from the dev shell, the server and the plugin worker built from the source, and the frontend's dev server. The UI is at `http://localhost:<frontend port>`; sign in as `admin` with `ferret-development`. State lives in `.dev-stack` (database, mail, homeserver, generated server config); stop the stack and delete it to start over. To load the demo data into a running stack, run `process-compose process start demo`.
 
-```sh
-docker compose up -d paradedb
-export FERRET_DATABASE_URL=postgres://ferret:ferret@localhost:5439/ferret
-export FERRET_CONFIG_FILE=/absolute/path/to/host-ferret.yaml
-export FERRET_SESSION_SECRET='development session secret, not for production'
-export FERRET_WORKER_SECRET='development worker secret, not for production'
-export FERRET_CONFIG_KEY=ZGV2ZWxvcG1lbnQgY29uZmlnIGtleSwgbm90IHByb2Q=
-export FERRET_BOOTSTRAP_PASSWORD=ferret-development
-cargo run -p ferret-server
-```
+Several stacks run side by side, one per checkout or worktree. `FERRET_DEV_STACK` in the checkout's `.env` (see `.env.example`) selects the stack's number: 0 for the main checkout (the default), 1 to 9 for worktrees. The dev shell reads only that key from `.env` and exports the stack's ports from `7600 + 10·N`:
 
-Create host-ferret.yaml from the [configuration example](configuration.md#complete-server-yaml), with embedding endpoints reachable from the host. Compose's `http://tei:80/v1` names resolve only inside its network. The host server listens on public port 8080 and internal port 8081.
+| Port | Service |
+| --- | --- |
+| +0 | frontend (`FERRET_DEV_FRONTEND_PORT`) |
+| +1 | server, public API (`FERRET_DEV_SERVER_PORT`) |
+| +2 | server, plugin workers' API (`FERRET_DEV_INTERNAL_PORT`) |
+| +3 | PostgreSQL (`FERRET_DEV_POSTGRES_PORT`), user `ferret` without password, database `ferret` |
+| +4 | Dovecot (`FERRET_DEV_IMAP_PORT`): plain IMAP, any user name, password `pass` |
+| +5 | tuwunel (`FERRET_DEV_MATRIX_PORT`): registration token `ferret-test` |
+| +6 | embedding endpoint (`FERRET_DEV_EMBEDDING_PORT`) |
+| +8 | process-compose's API (`PC_PORT_NUM`), which `process-compose attach` and `down` use |
 
-In another dev shell:
+After changing `.env`, re-enter the dev shell (direnv does it on its own). nixpkgs marks tuwunel broken on macOS, so there the stack runs it in a Docker container named after the checkout (`FERRET_DEV_INSTANCE`); Linux needs no Docker.
 
-```sh
-FERRET_INTERNAL_URL=http://127.0.0.1:8081 \
-FERRET_SERVER_URL=http://127.0.0.1:8080 \
-FERRET_WORKER_SECRET='development worker secret, not for production' \
-cargo run -p ferret-plugins
-```
-
-Host listeners are fixed at public8080/internal8081. If another local app owns8080, either stop your own conflicting instance or keep Ferret containerized with mapped host ports. There is no implemented listener override variable.
-
-For frontend iteration:
-
-```sh
-npm --prefix frontend ci
-npm --prefix frontend run dev
-```
-
-Next serves port 3000 and proxies API requests to the Compose server at 8380. Set `FERRET_SERVER_URL=http://127.0.0.1:8080` for a host server. Production is a static export served by nginx. GraphQL client artifacts regenerate before dev, build and test; do not edit `frontend/src/gql/`.
+The processes don't reload: restart `server` or `plugins` in process-compose after a change, which rebuilds first. The frontend's dev server reloads by itself and proxies API requests to the stack's server (`FERRET_SERVER_URL`).
 
 ## Tests and checks
 
@@ -159,7 +143,7 @@ result-ci-tools/bin/python scripts/smoke-images.py
 
 The smoke uses disposable volumes and dynamic ports. It checks server health/login, Git ingestion and keyword search, frontend/static/404 responses, archive health and an authenticated read, and non-root/read-only execution. It requires no model download or WhatsApp account.
 
-For focused host tests, `.cargo/config.toml` supplies development database/mailbox/homeserver defaults. Start `paradedb`, `docker compose up -d --scale dovecot=1 dovecot` and `docker compose up -d --scale tuwunel=1 tuwunel`, then use `cargo test --workspace --locked`. Linux files-plugin tests additionally require `FERRET_TEST_FILES_ROOT` to name an empty disposable mount. Nix checks supply their own isolated tmpfs. Never use personal files as test fixtures.
+`cargo test --workspace --locked` in the dev shell runs against the dev stack's PostgreSQL, Dovecot and tuwunel: the shell exports their addresses, and `.cargo/config.toml` falls back to stack 0's. Linux files-plugin tests additionally require `FERRET_TEST_FILES_ROOT` to name an empty disposable mount. Nix checks run the same services from `scripts/services` in the sandbox. Never use personal files as test fixtures.
 
 The Gitea regression suite (`cargo test -p ferret-server --test integration gitea_plugin::`) uses the real Ferret server/ParadeDB, temporary Git repositories served over authenticated HTTP, and deterministic Gitea API responses. It does not need a Gitea account or container. It covers discovery pagination, repository/file patterns, threaded discussions/reviews, edits/deletions, rename/exclusion behavior and the connection-wide sweep/cursor failure gate.
 
