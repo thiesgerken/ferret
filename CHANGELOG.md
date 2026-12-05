@@ -1,6 +1,20 @@
 # CHANGELOG
 
 
+## v0.41.5 (2026-12-05)
+
+### 👷 Add or update CI build system
+
+- ci: let same-repository PRs push to Cachix
+
+### ⚡️ Improve performance
+
+- perf(nix): keep check hashes stable across release commits
+
+### 📝 Add or update documentation
+
+- docs(ci): name Renovate among the cache writers
+
 ## v0.41.4 (2026-12-05)
 
 ### ⬆️ Upgrade dependencies
