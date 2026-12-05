@@ -240,7 +240,7 @@
                 export FERRET_DEV_MATRIX_PORT=$((ferret_base + 5))
                 export FERRET_DEV_EMBEDDING_PORT=$((ferret_base + 6))
                 export PC_PORT_NUM=$((ferret_base + 8))
-                export FERRET_DEV_INSTANCE="ferret-dev-$(basename "$ferret_root" | tr -c 'A-Za-z0-9_.\n-' '-')"
+                export FERRET_DEV_INSTANCE="ferret-dev-$ferret_stack-$(basename "$ferret_root" | tr -c 'A-Za-z0-9_.\n-' '-')"
                 export DATABASE_URL="postgres://ferret@localhost:$FERRET_DEV_POSTGRES_PORT/ferret"
                 export FERRET_TEST_IMAP="localhost:$FERRET_DEV_IMAP_PORT"
                 export FERRET_TEST_MATRIX="http://localhost:$FERRET_DEV_MATRIX_PORT"

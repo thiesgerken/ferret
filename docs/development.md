@@ -102,7 +102,7 @@ Several stacks run side by side, one per checkout or worktree. `FERRET_DEV_STACK
 
 After changing `.env`, re-enter the dev shell (direnv does it on its own).
 
-On Linux everything runs natively from the dev shell, without Docker. On macOS, nix has no `pg_search` and marks tuwunel broken, so the stack runs ParadeDB's image and tuwunel's in Docker, named after the checkout (`FERRET_DEV_INSTANCE`, e.g. `ferret-dev-ferret-postgres`); everything else stays native. The database lives in the Docker volume `<instance>-postgres` instead of `.dev-stack`, Matrix rooms only in the container. Before starting a container, a stack removes only the leftover container of its own name.
+On Linux everything runs natively from the dev shell, without Docker. On macOS, nix has no `pg_search` and marks tuwunel broken, so the stack runs ParadeDB's image and tuwunel's in Docker, named after the stack number and the checkout (`FERRET_DEV_INSTANCE`, e.g. `ferret-dev-0-ferret-postgres`); everything else stays native. The database lives in the Docker volume `<instance>-postgres` instead of `.dev-stack`, Matrix rooms only in the container. Before starting a container, a stack removes only the leftover container of its own name.
 
 The processes don't reload: restart `server` or `plugins` in process-compose after a change, which rebuilds first. The frontend's dev server reloads by itself and proxies API requests to the stack's server (`FERRET_SERVER_URL`).
 

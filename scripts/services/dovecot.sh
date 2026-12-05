@@ -9,8 +9,6 @@ port=$2
 # limit for socket paths. The port tells stacks apart.
 run=${TMPDIR:-/tmp}/ferret-dovecot-$port
 mkdir -p "$data/mail" "$data/state" "$run"
-# macOS refuses any finite data limit, and Dovecot's "unlimited" exceeds macOS's RLIM_INFINITY
-# (2^63 - 1), so default_vsz_limit is exactly that.
 
 cat > "$data/dovecot.conf" <<EOF
 dovecot_config_version = 2.4.1
@@ -26,6 +24,8 @@ default_internal_user = $(id -un)
 default_internal_group = $(id -gn)
 default_login_user = $(id -un)
 first_valid_uid = $(id -u)
+# macOS refuses any finite data limit, and Dovecot's "unlimited" exceeds macOS's RLIM_INFINITY
+# (2^63 - 1), so the limit is exactly that.
 default_vsz_limit = 9223372036854775807B
 mail_driver = maildir
 mail_path = $data/mail/%{user}
