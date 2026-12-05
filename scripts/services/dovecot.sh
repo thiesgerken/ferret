@@ -7,7 +7,7 @@ data=$(mkdir -p "$1" && cd "$1" && pwd)
 port=$2
 # Dovecot's unix sockets, on a short path: below a worktree they exceed macOS's 103-character
 # limit for socket paths. The port tells stacks apart.
-run=/tmp/ferret-dovecot-$port
+run=${TMPDIR:-/tmp}/ferret-dovecot-$port
 mkdir -p "$data/mail" "$data/state" "$run"
 # macOS refuses any finite data limit, and Dovecot's "unlimited" exceeds macOS's RLIM_INFINITY
 # (2^63 - 1), so default_vsz_limit is exactly that.
