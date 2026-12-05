@@ -43,7 +43,11 @@ Rooms become segments like the other chat plugins' (see [WhatsApp](whatsapp.md#d
 - **Thread:** the room ID.
 - **URL:** the matrix.to permalink of the segment's first message, so a hit opens the room at that message in your Matrix client.
 - **Senders:** `Me` for the account, otherwise the member's current display name in the room, else their user ID.
-- **Content:** text messages (`m.text`). Edits keep showing the original text, and redacted messages disappear. Other message types and events are not indexed yet.
+- **Indexed:** text, emote and notice messages, and images, files, audio and video as one attachment line each (type, file name, MIME type, size), followed by the caption. Voice messages show as `voice note`. Binary media is never fetched.
+- **Edits** show the latest content with an "(edited)" marker, at the original message's place. Only edits by the original's sender count, as in Matrix clients. A redacted edit no longer counts, so the message shows the edit before it again.
+- **Replies** render as ordinary messages: the quoted fallback some clients put in front of a reply (`> <@user> …`) is dropped. Messages in Matrix threads appear inline, in timeline order.
+- **Skipped:** reactions, read receipts, membership and other room state changes, calls, polls, locations and stickers.
+- **Redacted messages disappear** from their segment at the next run. That includes disappearing messages a bridge redacts when they expire. This deliberately differs from the [Signal chat archive](signal.md#documents), which keeps disappearing messages: whatever leaves the homeserver leaves ferret too.
 - **Metadata:** the room ID and kind, the network, the first message's event ID and the last message's date.
 
 ## Reconciliation and status

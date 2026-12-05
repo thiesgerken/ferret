@@ -60,6 +60,7 @@ pub struct Message<'a> {
 }
 
 /// Attachment metadata; the binary itself is never indexed.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Attachment<'a> {
     pub kind: Option<&'a str>,
     pub filename: Option<&'a str>,
