@@ -20,6 +20,13 @@
       "depNameTemplate": "paradedb/paradedb",
       "extractVersionTemplate": "^v(?<version>.*)$",
       "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Images the dev stack runs on macOS, where nix lacks the service",
+      "managerFilePatterns": ["/(^|/)scripts/services/[^/]+\\.sh$/"],
+      "matchStrings": ["(?<depName>[a-z0-9][a-z0-9./-]*):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [

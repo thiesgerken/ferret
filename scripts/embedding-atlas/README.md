@@ -23,10 +23,10 @@ The database needs Ferret's `users`, `documents`, `chunks`, `chunk_embeddings` a
 the HTTP APIs do not export stored embeddings. Select one existing username and model ID.
 At least four documents must have all their chunks embedded in that model.
 
-## Export from the local Compose database
+## Export from a local dev stack
 
 ```sh
-FERRET_DATABASE_URL=postgres://ferret:ferret@127.0.0.1:5439/ferret \
+FERRET_DATABASE_URL="$DATABASE_URL" \
   uv run scripts/embedding-atlas/atlas.py export \
     --user admin --model qwen3-embedding-0.6b \
     --output .atlas-prototype/local

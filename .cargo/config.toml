@@ -1,13 +1,10 @@
 [env]
-# The development Compose ParadeDB. `#[sqlx::test]` creates a database per test in it.
-# Nix checks override this with a disposable sandbox-local cluster.
-DATABASE_URL = "postgres://ferret:ferret@localhost:5439/ferret"
-# The development Compose Dovecot, scaled to zero until explicitly enabled. Each test uses its
-# own mailbox. Nix checks override this with disposable sandbox-local Dovecot.
-FERRET_TEST_IMAP = "localhost:3143"
-# The development Compose tuwunel, scaled to zero until explicitly enabled. Each test registers its
-# own accounts. Nix checks override this with a disposable sandbox-local tuwunel.
-FERRET_TEST_MATRIX = "http://localhost:8008"
+# Dev stack 0's services (docs/development.md#dev-stack). The dev shell exports its own stack's,
+# which take precedence. `#[sqlx::test]` creates a database per test, each test uses its own
+# mailbox and registers its own Matrix accounts. Nix checks use disposable sandbox-local services.
+DATABASE_URL = "postgres://ferret@localhost:7603/ferret"
+FERRET_TEST_IMAP = "localhost:7604"
+FERRET_TEST_MATRIX = "http://localhost:7605"
 # Queries are checked against the metadata in .sqlx, so building needs no database. After changing
 # a query or a migration, regenerate it with `cargo sqlx prepare --workspace` (see AGENTS.md).
 SQLX_OFFLINE = "true"

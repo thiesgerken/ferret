@@ -128,6 +128,7 @@ let
     ];
     SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
     SSL_CERT_DIR = "${pkgs.cacert}/etc/ssl/certs";
+    checkServices = ../scripts/services;
     preBuild = ''
       source ${./check-services.sh}
     '';

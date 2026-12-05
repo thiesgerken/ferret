@@ -16,6 +16,8 @@ For Kubernetes, [chart values.yaml](../charts/ferret/values.yaml) is the canonic
 | `FERRET_WORKER_SECRET` | required, at least 32 bytes; identical on server/workers, authorizes private worker API |
 | `FERRET_CONFIG_KEY` | required base64-encoded 32 random bytes; encrypts plugin credentials |
 | `FERRET_BOOTSTRAP_PASSWORD` | required only when no enabled admin exists; at least 16 characters; creates/restores admin, not an ordinary password reset |
+| `FERRET_LISTEN_ADDR` | optional address of the public API (UI, GraphQL, MCP, REST), defaults to `0.0.0.0:8080` |
+| `FERRET_INTERNAL_LISTEN_ADDR` | optional address of the plugin workers' API, defaults to `0.0.0.0:8081`; keep it unreachable for anyone but the workers |
 | `RUST_LOG` | optional tracing filter, defaults to info; logs are JSON |
 
 Generate independent secrets, not one reused string:
@@ -28,7 +30,7 @@ openssl rand -base64 32
 
 Use the first two for session/worker secrets and the third for the config key. Bootstrap/database passwords are separate. Protect their storage and backups. Required values have no silent application defaults. Database credentials containing URL-reserved characters must be encoded, or use a password-free URL with `PGPASSWORD` as the chart does.
 
-The public listener is fixed at `0.0.0.0:8080`, private worker listener at `0.0.0.0:8081`. There is no implemented environment variable for choosing listener ports or frontend origin. Map host ports in Compose or route Services/Gateway separately.
+The public listener defaults to `0.0.0.0:8080`, the private worker listener to `0.0.0.0:8081`; `FERRET_LISTEN_ADDR` and `FERRET_INTERNAL_LISTEN_ADDR` move them (the dev stack does, so several stacks share a host). The chart and the images keep the defaults. There is no setting for the frontend origin.
 
 ## Complete server YAML
 
