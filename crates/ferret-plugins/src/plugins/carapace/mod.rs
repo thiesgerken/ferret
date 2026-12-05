@@ -70,12 +70,14 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
 
     // Documents link to carapace, so a new URL needs every document put again. `files` names the
     // rule for which other files are indexed, `sessions` how a session becomes documents: a new
-    // rule needs a full sync to sweep what the old one let in.
+    // rule needs a full sync to sweep what the old one let in. `turn_meta` names what a turn's
+    // meta carries, which the turns of unchanged archives only get in a full sync.
     let indexing = json!({
         "carapace_url": repository.target.carapace_url,
         "files": "markdown, skills/ apart",
         "sessions": "summary and own turns in one thread",
         "titles": git::TITLES,
+        "turn_meta": "session, its title, start and origin, models",
     });
     let stats = match repository.changes(&indexing).await? {
         Ok(changes) => repository.apply(changes).await?,
@@ -465,7 +467,7 @@ fn turn_documents(archive: &Archive, target: &Target) -> Vec<DocumentPut> {
     meta.insert("session".to_owned(), json!(session.session_id));
     meta.insert("session_title".to_owned(), json!(session.title));
     meta.insert("session_started".to_owned(), json!(session.created_at));
-    meta.insert("channel_type".to_owned(), json!(session.channel_type));
+    meta.insert("origin".to_owned(), json!(session.origin));
     meta.insert("models".to_owned(), json!(models));
     let url = target.url("/", "session", &session.session_id);
     let mut documents: Vec<DocumentPut> = Vec::new();
@@ -614,6 +616,8 @@ mod tests {
     const WEEK: &str = include_str!("../../../fixtures/carapace/memory/weeks/2026-W36.md");
     const ARCHIVE: &str =
         include_str!("../../../fixtures/carapace/sessions/2026/09/s-trip/conversation.json");
+    const ARCHIVE_V2: &str =
+        include_str!("../../../fixtures/carapace/sessions/2026/09/s-backup/conversation.json");
 
     const TARGET: Target = Target {
         root: "carapace",
@@ -744,11 +748,29 @@ mod tests {
                 "session": "s-trip",
                 "session_title": "Weekend trip",
                 "session_started": "2026-09-06T17:57:00Z",
-                "channel_type": "cli",
+                "origin": "user",
                 "models": ["anthropic:claude-sonnet-4-5", "openai:gpt-5"],
             })
         );
         assert!(documents[2].authors.is_empty(), "the user isn't an author");
+    }
+
+    #[test]
+    fn a_turn_of_a_version_2_archive_carries_the_same_meta() {
+        let documents = turn_documents(&archive::parse(ARCHIVE_V2).unwrap(), &TARGET);
+
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].external_id, "turn:s-backup:0");
+        assert_eq!(
+            Value::Object(documents[0].meta.clone()),
+            json!({
+                "session": "s-backup",
+                "session_title": "Nightly backup check",
+                "session_started": "2026-09-07T03:00:00Z",
+                "origin": "job",
+                "models": ["anthropic:claude-sonnet-4-5"],
+            })
+        );
     }
 
     #[test]

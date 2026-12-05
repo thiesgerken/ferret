@@ -129,8 +129,9 @@ change its rendering freely.
 
 - Fact `meta`: `category`, `subject`, `source_kind`, `confidence`, `durability`, `valid_until`,
   `session_id`. Summary `meta`: `week_key`, `month_key`,
-  `provenance`. Turn `meta`: `session`, `session_title`, `session_started`, `channel_type`, `models`
-  (the session's). Digest `meta`: `level`, `period_key`, `provenance`.
+  `provenance`. Turn `meta`: `session`, `session_title`, `session_started`, `origin`
+  (who started the session in carapace's terms, `user` or `job`), `models` (the session's). Digest
+  `meta`: `level`, `period_key`, `provenance`.
 - A session's summary and turns share the source and the thread (`session_id`), since hits collapse
   per source and thread. Each turn's `parent` is the turn before it; the summary has none.
 - A turn's `title` is the user message on one line (120 characters), its `authors` the models that
@@ -146,7 +147,8 @@ change its rendering freely.
   share them). The hash of subject and statement is stable as long as the fact is, and a reworded
   fact is a different fact.
 - Incremental like the git plugin. The state stores the indexed commit and the indexing settings
-  (`carapace_url`, the rule for files and skills, the layout of sessions, the title rule). A run
+  (`carapace_url`, the rule for files and skills, the layout of sessions, the title rule, what a
+  turn's meta carries). A run
   diffs against that commit and puts the changed files' documents. A changed session file can lose
   facts, so the plugin also reads every changed or deleted file's version at the cursor
   (`git show <cursor>:<path>`) and deletes whatever that version held but the new one doesn't. This
@@ -155,7 +157,8 @@ change its rendering freely.
   later commit loses its documents until the next full sync.
 - Full sync (one sync over the root, every document put, the sweep deletes what's gone) on the first
   run, after a force push, when the indexing settings changed (a new `carapace_url` changes every
-  link, a new rule for files or a new layout of sessions must sweep what the old one let in), and
+  link, a new rule for files or a new layout of sessions must sweep what the old one let in, new turn
+  meta must reach the turns of unchanged archives), and
   when an old version doesn't parse (a render format this plugin no longer reads).
 - Config: `remote`, `branch`, `token` (write-only) like the git plugin, and `carapace_url`, the web
   UI that documents link to.
@@ -168,8 +171,12 @@ change its rendering freely.
   a commit. Archives skip the size check: they are mostly tool output, which no turn shows.
 
 **Session archives** (`conversation.json`, written by `src/carapace/session/archive.py`) hold a
-session's whole event history: `schema_version` (1), `session` (`session_id`, `channel_type`,
-`title`, `created_at`, ...) and `history`, whose list index is an event's `seq`. The plugin finds
+session's whole event history: `schema_version`, `session` (`session_id`, `title`, `created_at`,
+...) and `history`, whose list index is an event's `seq`. Version 1 names the session's
+`channel_type` (`cli`, `web`, `job`, ...), version 2 its `origin` (`user` or `job`) and `job_id`.
+The plugin reads both as an origin, a version 1 `job` channel as `job` and any other as `user`
+(carapace's own migration), and ignores `job_id`, which version 1 lacks. An archive is rewritten
+only when its session is committed again, so both versions stay in a repository. The plugin finds
 them by file name, like carapace does, since `path_prefix` is configurable. It renders one document
 per turn, after [ferret-ingest-agents](https://github.com/jkuball/ferret-ingest-agents)' default
 turn format:

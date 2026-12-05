@@ -49,8 +49,8 @@ fn commit(repo: &Path, message: &str) {
     );
 }
 
-/// A knowledge repository: carapace's rendered mirror, a session archive, and a skill with its
-/// lockfile.
+/// A knowledge repository: carapace's rendered mirror, a session archive of either schema version,
+/// and a skill with its lockfile.
 fn repository(dir: &Path) {
     git(dir, &["init", "-q", "-b", "main"]);
     for entry in [
@@ -165,8 +165,8 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
     assert!(worker.work_once(worker_id, Duration::ZERO).await.unwrap());
 
     assert_eq!(latest_run(&server, &cookie).await["status"], "SUCCEEDED");
-    // Two session summaries with 4 + 1 distinct facts, the trip's three turns, a week and a month,
-    // the mirror's README and the skill. The per-category facts files repeat the session facts and
+    // Two session summaries with 4 + 1 distinct facts, the trip's three turns and the backup
+    // check's one, a week and a month, the mirror's README and the skill. The per-category facts files repeat the session facts and
     // stay out, so do the skill's lockfile and other files than Markdown.
     assert_eq!(
         documents_per_source(&pool).await,
@@ -174,7 +174,7 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
             ("carapace/digests".to_owned(), 2),
             ("carapace/facts".to_owned(), 5),
             ("carapace/files".to_owned(), 1),
-            ("carapace/sessions".to_owned(), 5),
+            ("carapace/sessions".to_owned(), 6),
             ("carapace/skills".to_owned(), 1),
         ])
     );
@@ -192,6 +192,20 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
             ("turn:s-trip:15", Some("turn:s-trip:1")),
             ("turn:s-trip:19", Some("turn:s-trip:15")),
         ])
+    );
+    // Either schema version's turns name the session's origin the same way.
+    assert_eq!(
+        sqlx::query_as::<_, (String, Value)>(
+            "select external_id, meta -> 'origin' from documents
+             where external_id in ('turn:s-trip:1', 'turn:s-backup:0') order by external_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap(),
+        [
+            ("turn:s-backup:0".to_owned(), json!("job")),
+            ("turn:s-trip:1".to_owned(), json!("user")),
+        ]
     );
     let (skill_title, skill_url): (String, String) = sqlx::query_as(
         "select title, url from documents where external_id = 'skills/brag/SKILL.md'",
@@ -314,7 +328,7 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
             .starts_with(&format!("{ARCHIVE}: ")),
         "{torn}"
     );
-    assert_eq!(documents_per_source(&pool).await["carapace/sessions"], 4);
+    assert_eq!(documents_per_source(&pool).await["carapace/sessions"], 5);
 
     std::fs::write(&archive, &shortened).unwrap();
     std::fs::remove_file(repo.path().join(TRIP)).unwrap();
@@ -325,8 +339,8 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
     let documents = documents_per_source(&pool).await;
     assert_eq!(
         (documents["carapace/sessions"], documents["carapace/facts"]),
-        (3, 3),
-        "the Talos summary and the trip's two turns"
+        (4, 3),
+        "the Talos summary, the trip's two turns and the backup check's one"
     );
 
     // A run under other indexing settings makes the next run a full sync, which puts everything
@@ -374,8 +388,8 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
         .unwrap();
     assert_eq!(stale, 0);
     assert_eq!(
-        full["stats"]["unchanged"], 10,
-        "1 session, 3 facts, 2 digests, 2 files, 2 turns"
+        full["stats"]["unchanged"], 11,
+        "1 session, 3 facts, 2 digests, 2 files, 3 turns"
     );
 
     // carapace moves the session to another month's directory. The file's documents are put
