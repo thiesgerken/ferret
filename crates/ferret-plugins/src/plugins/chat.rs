@@ -414,6 +414,17 @@ pub trait ChatOrigin {
         chat: &Self::Chat,
         stats: &mut RunStats,
     ) -> Result<(), PluginError>;
+    /// Puts a changed chat's new messages without rewriting its earlier segments, if all that
+    /// changed is messages added at its end. Returns whether it did; if not, it put nothing and
+    /// the chat is rebuilt.
+    async fn append_chat(
+        &self,
+        _run: &Run,
+        _chat: &Self::Chat,
+        _stats: &mut RunStats,
+    ) -> Result<bool, PluginError> {
+        Ok(false)
+    }
 }
 
 /// Full when there is no usable cursor, incremental from the cursor's checkpoint otherwise, and
@@ -468,7 +479,7 @@ async fn reconcile_from<A: ChatOrigin>(
     let mut syncs = Vec::new();
     // Nothing traversed, nothing to drain: what changed since the start, the next run reads.
     if !affected.is_empty() {
-        rebuild(
+        update(
             run,
             origin,
             settings,
@@ -486,7 +497,7 @@ async fn reconcile_from<A: ChatOrigin>(
         validate_filters(settings, &latest_chats)?;
         let mut affected = end.chats;
         affected.extend(metadata_changes(&chats, &latest_chats));
-        rebuild(
+        update(
             run,
             origin,
             settings,
@@ -549,10 +560,12 @@ fn metadata_changes<C: PartialEq>(
         .collect()
 }
 
-/// Rebuilds every `affected` chat in a thread sync at its source, and at the source it had
-/// `before` if that differs, so segments a chat left behind are swept too.
+/// Updates every `affected` chat: appends to it if its inventory entry is unchanged and the origin
+/// can, and otherwise rebuilds it in a thread sync at its source, and at the source it had
+/// `before` if that differs, so segments a chat left behind are swept too. Appending needs no
+/// sweep: nothing it doesn't put again goes away.
 #[allow(clippy::too_many_arguments)]
-async fn rebuild<A: ChatOrigin>(
+async fn update<A: ChatOrigin>(
     run: &Run,
     origin: &A,
     settings: &Settings,
@@ -564,6 +577,13 @@ async fn rebuild<A: ChatOrigin>(
 ) -> Result<(), PluginError> {
     for id in affected {
         let chat = chats.get(id);
+        let included = chat.filter(|chat| A::indexable(chat) && settings.allows(id));
+        let unchanged = before.and_then(|before| before.get(id)) == chat;
+        if let Some(chat) = included.filter(|_| unchanged)
+            && origin.append_chat(run, chat, stats).await?
+        {
+            continue;
+        }
         let mut sources: BTreeSet<_> = [before.and_then(|before| before.get(id)), chat]
             .into_iter()
             .flatten()
@@ -576,7 +596,7 @@ async fn rebuild<A: ChatOrigin>(
         for source in sources {
             syncs.push(run.api.start_thread_sync(&source, id).await?.sync_id);
         }
-        if let Some(chat) = chat.filter(|chat| A::indexable(chat) && settings.allows(id)) {
+        if let Some(chat) = included {
             origin.ingest_chat(run, chat, stats).await?;
         }
     }

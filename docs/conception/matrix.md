@@ -93,16 +93,18 @@ forces a full reconciliation, like an expired journal does for the chat archives
 
 An affected room takes one of two paths:
 
-- **Append:** the room's sync timeline is not `limited` and holds only new messages and event
-  types segments skip. Segments are cut greedily from the start, so appending never moves an
-  earlier boundary: everything before the room's last segment stays as it is. The cursor keeps,
-  per room, the event that opens its last segment; the plugin reads forward from there
-  (`/context`, then `/messages` forward) and puts the last segment and any new ones. Nothing can
-  disappear, so this path needs no sweep. A message in a busy chat costs a few requests,
-  whatever the chat's age.
-- **Rebuild:** everything else (an edit, a redaction, a member or room state change, a `limited`
-  timeline, a first or full run) reads the whole room through `/messages`, re-renders every
-  segment inside a thread sync and sweeps what no longer exists. Unchanged segments come back
+- **Append:** segments are cut greedily from the start, so appending never moves an earlier
+  boundary: everything before the room's last segment stays as it is. The cursor keeps, per
+  room, the event that opens its last segment and the last event the previous read saw. The
+  plugin reads forward from the opener (`/context`, then `/messages` forward, all event types),
+  and that read decides: when everything after the last event seen is a new message or an event
+  type segments skip, it puts the last segment and any new ones. Nothing can disappear, so this
+  path needs no sweep. A message in a busy chat costs a few requests, whatever the chat's age
+  and however many messages arrived since the last run.
+- **Rebuild:** everything else (an edit, a redaction, a member or room state change in what the
+  forward read finds, a room without a remembered opener, a first or full run) reads the whole
+  room through `/messages`, re-renders every segment inside a thread sync and sweeps what no
+  longer exists. Unchanged segments come back
   `unchanged` without re-chunking or re-embedding, but a years-long chat still means reading all
   of it. Chats with disappearing messages redact often and so mostly take this path.
 
@@ -125,6 +127,10 @@ monitoring.
 - **Assembling rooms from sync timelines** instead of re-reading them: needs gap handling for
   every `limited` timeline and per-event state, where the append path gets the common case cheap
   with neither.
+- **Deciding the path from the sync timeline:** with a timeline limit of 1, a room with more
+  than one new event comes back `limited`, so a busy chat would almost never append. A larger
+  limit only moves the threshold and grows every sync response; the forward read sees every
+  event anyway.
 - **Rebuilding every affected room in full:** correct and simpler, but a new message in a chat
   that has run for years would re-read and re-send all of it on every run.
 - **An appservice or bot account for ferret:** every bridge would have to invite it into every

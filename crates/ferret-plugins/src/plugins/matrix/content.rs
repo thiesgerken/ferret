@@ -1,4 +1,4 @@
-//! What a room's `m.room.message` events mean for its segments.
+//! What a room's timeline events mean for its segments.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -8,9 +8,33 @@ use super::super::chat;
 #[derive(Deserialize)]
 pub struct Event {
     pub event_id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Present on state events only.
+    pub state_key: Option<String>,
     pub sender: String,
     pub origin_server_ts: i64,
     pub content: Value,
+}
+
+impl Event {
+    /// The event as segments see it; anything but a message is skipped.
+    pub fn classify(&self) -> Classified<'_> {
+        if self.kind == "m.room.message" && self.state_key.is_none() {
+            classify(&self.content)
+        } else {
+            Classified::Skipped
+        }
+    }
+
+    /// Whether the event only adds to the end of its room's segments: a new message or something
+    /// segments skip, such as a reaction. An edit, a redaction or a state change, such as a rename
+    /// or a member's new display name, can change earlier segments.
+    pub fn appends(&self) -> bool {
+        self.state_key.is_none()
+            && self.kind != "m.room.redaction"
+            && !matches!(self.classify(), Classified::Edit { .. })
+    }
 }
 
 /// A message event as segments see it. New messages and skipped messages only add to a room's
@@ -116,6 +140,59 @@ mod tests {
             body: Some(body),
             attachment: None,
         })
+    }
+
+    fn event(kind: &str, state_key: Option<&str>, content: Value) -> Event {
+        Event {
+            event_id: "$e".to_owned(),
+            kind: kind.to_owned(),
+            state_key: state_key.map(str::to_owned),
+            sender: "@alice:example.org".to_owned(),
+            origin_server_ts: 0,
+            content,
+        }
+    }
+
+    #[test]
+    fn only_new_messages_and_skipped_kinds_append() {
+        let message = json!({"msgtype": "m.text", "body": "Hi"});
+        let reaction =
+            json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$m", "key": "+1"}});
+        for appending in [
+            event("m.room.message", None, message.clone()),
+            event(
+                "m.room.message",
+                None,
+                json!({"msgtype": "m.location", "body": "Here"}),
+            ),
+            event("m.reaction", None, reaction),
+            event("m.sticker", None, json!({"body": "A sticker"})),
+        ] {
+            assert!(appending.appends(), "{}", appending.kind);
+        }
+        let edit = json!({
+            "msgtype": "m.text",
+            "body": "* Hi!",
+            "m.new_content": {"msgtype": "m.text", "body": "Hi!"},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": "$m"},
+        });
+        for rewriting in [
+            event("m.room.message", None, edit),
+            event("m.room.redaction", None, json!({"redacts": "$m"})),
+            event("m.room.name", Some(""), json!({"name": "Renamed"})),
+            event(
+                "m.room.member",
+                Some("@alice:example.org"),
+                json!({"membership": "join", "displayname": "A"}),
+            ),
+        ] {
+            assert!(!rewriting.appends(), "{}", rewriting.kind);
+        }
+        // A state event is never a message, whatever its content.
+        assert_eq!(
+            event("m.room.message", Some(""), message).classify(),
+            Classified::Skipped
+        );
     }
 
     #[test]

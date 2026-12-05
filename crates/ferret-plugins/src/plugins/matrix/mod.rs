@@ -25,7 +25,7 @@ use super::{
     Outcome, PluginError, Run,
     chat::{self, Changes, ChatOrigin, Cursor, Segments, Settings},
 };
-use content::{Classified, Content, Event, classify};
+use content::{Classified, Content, Event};
 
 pub const NAME: &str = "matrix";
 const MAX_REQUESTS: usize = 20_000;
@@ -187,6 +187,12 @@ struct SyncEvents {
 }
 
 #[derive(Deserialize)]
+struct Context {
+    event: Event,
+    end: String,
+}
+
+#[derive(Deserialize)]
 struct MessagesPage {
     chunk: Vec<Event>,
     end: Option<String>,
@@ -199,8 +205,29 @@ struct Homeserver {
     access_token: String,
     expected_user_id: String,
     requests: AtomicUsize,
-    /// The rooms this run rebuilt, for the run log.
+    /// Where appending to each room starts, kept from run to run.
+    anchors: Mutex<BTreeMap<String, Anchor>>,
+    /// The rooms this run rebuilt and appended to, for the run log.
     rebuilt: Mutex<BTreeSet<String>>,
+    appended: Mutex<BTreeSet<String>>,
+}
+
+/// Where a room's last read ended: what appending to it reads again, and what it reads anew.
+#[derive(Clone, Serialize, Deserialize)]
+struct Anchor {
+    /// The event that opens the room's last segment. Segments are cut greedily from the start,
+    /// so appending re-renders the last segment from here and never moves an earlier boundary.
+    opener: String,
+    /// The room's last event the read saw, of any type: what comes after it is new.
+    last: String,
+}
+
+/// What a run keeps for the next one.
+#[derive(Serialize, Deserialize)]
+struct State {
+    #[serde(flatten)]
+    cursor: Cursor<Room, String>,
+    anchors: BTreeMap<String, Anchor>,
 }
 
 impl Homeserver {
@@ -250,6 +277,76 @@ impl Homeserver {
             .json()
             .await
             .map_err(|_| "Matrix homeserver returned invalid data".into())
+    }
+
+    /// A room's events in timeline order, all of them or those after the pagination token
+    /// `from`. ponytail: they are held in memory, because an edit can arrive any time after its
+    /// original. Read the room twice, edits first, if rooms outgrow that.
+    async fn timeline(
+        &self,
+        room: &str,
+        mut from: Option<String>,
+    ) -> Result<Vec<Event>, PluginError> {
+        let mut events = Vec::new();
+        loop {
+            let mut params = vec![("dir", "f"), ("limit", PAGE_EVENTS)];
+            if let Some(from) = &from {
+                params.push(("from", from));
+            }
+            let page: MessagesPage = self.get(&["rooms", room, "messages"], &params).await?;
+            events.extend(page.chunk);
+            // Only an omitted `end` ends the timeline: a page can come back empty with more
+            // behind it. A repeated token would loop forever.
+            match page.end {
+                Some(end) if from.as_ref() != Some(&end) => from = Some(end),
+                _ => return Ok(events),
+            }
+        }
+    }
+
+    /// Puts the segments of a room's `events`, which start where a segment opens, and remembers
+    /// where the next append starts.
+    async fn index(
+        &self,
+        run: &Run,
+        room: &Room,
+        events: &[Event],
+        stats: &mut RunStats,
+    ) -> Result<(), PluginError> {
+        let account = self.expected_user_id.as_str();
+        let kind = if room.direct(account) {
+            "direct"
+        } else {
+            "group"
+        };
+        let shared = chat::Chat::new(&room.id, kind, room.title(account));
+        let source = Self::source(&run.source, room);
+        let mut segments = Segments::new(&source, &shared);
+        for message in messages(room, account, events) {
+            if let Some(document) = segments.push(message)? {
+                chat::put(run, &document, stats).await?;
+            }
+        }
+        let last_segment = segments.finish();
+        let anchor = last_segment
+            .as_ref()
+            .zip(events.last())
+            .map(|(segment, last)| Anchor {
+                opener: segment.meta["first_message_id"]
+                    .as_str()
+                    .expect("a segment names its first message")
+                    .to_owned(),
+                last: last.event_id.clone(),
+            });
+        if let Some(document) = last_segment {
+            chat::put(run, &document, stats).await?;
+        }
+        let mut anchors = self.anchors.lock().expect("the anchors' lock");
+        match anchor {
+            Some(anchor) => anchors.insert(room.id.clone(), anchor),
+            None => anchors.remove(&room.id),
+        };
+        Ok(())
     }
 
     /// The current sync token, with the rooms changed since `since`, if given.
@@ -398,57 +495,74 @@ impl ChatOrigin for Homeserver {
         format!("{root}/{}", room.network())
     }
 
+    /// Reads the whole room. ponytail: this is the ceiling of every change that doesn't only
+    /// append, such as an edit, a redaction or a rename, however small: a years-long chat is read
+    /// in full. Chats with disappearing messages, whose bridges redact them on expiry, mostly
+    /// take this path.
     async fn ingest_chat(
         &self,
         run: &Run,
         room: &Room,
         stats: &mut RunStats,
     ) -> Result<(), PluginError> {
+        let events = self.timeline(&room.id, None).await?;
+        self.index(run, room, &events, stats).await?;
         self.rebuilt
             .lock()
             .expect("the rebuilt rooms' lock")
             .insert(room.id.clone());
-        let account = self.expected_user_id.as_str();
-        let kind = if room.direct(account) {
-            "direct"
-        } else {
-            "group"
-        };
-        let shared = chat::Chat::new(&room.id, kind, room.title(account));
-        let source = Self::source(&run.source, room);
-        let mut segments = Segments::new(&source, &shared);
-        // ponytail: a room's message events are held in memory, because an edit can arrive any
-        // time after its original. Read the room twice, edits first, if rooms outgrow that.
-        let mut events = Vec::new();
-        let filter = json!({"types": ["m.room.message"]}).to_string();
-        let mut from: Option<String> = None;
-        loop {
-            let mut params = vec![
-                ("dir", "f"),
-                ("limit", PAGE_EVENTS),
-                ("filter", filter.as_str()),
-            ];
-            if let Some(from) = &from {
-                params.push(("from", from));
-            }
-            let page: MessagesPage = self.get(&["rooms", &room.id, "messages"], &params).await?;
-            events.extend(page.chunk);
-            // Only an omitted `end` ends the timeline: a page whose events the filter dropped
-            // comes back empty, with more behind it. A repeated token would loop forever.
-            match page.end {
-                Some(end) if from.as_ref() != Some(&end) => from = Some(end),
-                _ => break,
-            }
-        }
-        for message in messages(room, account, &events) {
-            if let Some(document) = segments.push(message)? {
-                chat::put(run, &document, stats).await?;
-            }
-        }
-        if let Some(document) = segments.finish() {
-            chat::put(run, &document, stats).await?;
-        }
         Ok(())
+    }
+
+    /// Reads from the event that opens the room's last segment, and appends if everything after
+    /// what the last read saw only adds messages or things segments skip.
+    async fn append_chat(
+        &self,
+        run: &Run,
+        room: &Room,
+        stats: &mut RunStats,
+    ) -> Result<bool, PluginError> {
+        let anchor = self
+            .anchors
+            .lock()
+            .expect("the anchors' lock")
+            .get(&room.id)
+            .cloned();
+        let Some(anchor) = anchor else {
+            return Ok(false);
+        };
+        let response = self
+            .request(
+                &["rooms", &room.id, "context", &anchor.opener],
+                &[("limit", "0")],
+            )
+            .await?;
+        // The opener can be gone (purged history) or hidden (history visibility): the room is
+        // rebuilt then, rather than failing the run and with it every room's cursor.
+        if matches!(
+            response.status(),
+            StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
+        ) {
+            return Ok(false);
+        }
+        let context: Context = Self::json(response).await?;
+        let mut events = vec![context.event];
+        events.extend(self.timeline(&room.id, Some(context.end)).await?);
+        let Some(seen) = events
+            .iter()
+            .position(|event| event.event_id == anchor.last)
+        else {
+            return Ok(false);
+        };
+        if !events[seen + 1..].iter().all(Event::appends) {
+            return Ok(false);
+        }
+        self.index(run, room, &events, stats).await?;
+        self.appended
+            .lock()
+            .expect("the appended rooms' lock")
+            .insert(room.id.clone());
+        Ok(true)
     }
 }
 
@@ -458,7 +572,7 @@ impl ChatOrigin for Homeserver {
 fn messages<'a>(room: &Room, account: &str, events: &'a [Event]) -> Vec<chat::Message<'a>> {
     let classified: Vec<_> = events
         .iter()
-        .map(|event| (event, classify(&event.content)))
+        .map(|event| (event, event.classify()))
         .collect();
     let mut senders = HashMap::new();
     let mut latest_edits: HashMap<&str, (&Event, &Content)> = HashMap::new();
@@ -535,46 +649,60 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         allow_chats: config.allow_chats,
         block_chats: config.block_chats,
     };
+    let previous = if run.state == json!({}) {
+        None
+    } else {
+        let state: State = serde_json::from_value(run.state.clone())
+            .map_err(|_| "Matrix saved cursor is invalid")?;
+        if state.cursor.version != CURSOR_VERSION {
+            return Err("Matrix saved cursor version is unsupported".into());
+        }
+        Some(state)
+    };
     let homeserver = Homeserver {
         http: chat::http_client()?,
         api: Url::parse(&url)?,
         access_token: config.access_token,
         expected_user_id: settings.identity.clone(),
         requests: AtomicUsize::new(0),
+        anchors: Mutex::new(
+            previous
+                .as_ref()
+                .map(|state| state.anchors.clone())
+                .unwrap_or_default(),
+        ),
         rebuilt: Mutex::default(),
-    };
-    let previous = if run.state == json!({}) {
-        None
-    } else {
-        let cursor: Cursor<Room, String> = serde_json::from_value(run.state.clone())
-            .map_err(|_| "Matrix saved cursor is invalid")?;
-        if cursor.version != CURSOR_VERSION {
-            return Err("Matrix saved cursor version is unsupported".into());
-        }
-        Some(cursor)
+        appended: Mutex::default(),
     };
     let mut stats = RunStats::default();
     let cursor = chat::reconcile(
         run,
         &homeserver,
         &settings,
-        previous.as_ref(),
+        previous.as_ref().map(|state| &state.cursor),
         CURSOR_VERSION,
         &mut stats,
     )
     .await?;
+    let mut anchors = homeserver.anchors.into_inner().expect("the anchors' lock");
+    anchors.retain(|room, _| cursor.chats.contains_key(room));
     run.log.line(format!(
-        "{} rooms, {} encrypted rooms skipped, {} rooms rebuilt",
+        "{} rooms, {} encrypted rooms skipped, {} rooms rebuilt, {} rooms appended to",
         cursor.chats.len(),
         cursor.chats.values().filter(|room| room.encrypted).count(),
         homeserver
             .rebuilt
-            .lock()
+            .into_inner()
             .expect("the rebuilt rooms' lock")
+            .len(),
+        homeserver
+            .appended
+            .into_inner()
+            .expect("the appended rooms' lock")
             .len()
     ));
     Ok(Outcome {
-        state: serde_json::to_value(cursor)?,
+        state: serde_json::to_value(State { cursor, anchors })?,
         stats,
     })
 }
@@ -666,6 +794,8 @@ mod tests {
         let room = room(&[(ME, None), ("@alice:example.org", Some("Alice"))]);
         let event = |id: &str, sender: &str, ts: i64, content: Value| Event {
             event_id: id.to_owned(),
+            kind: "m.room.message".to_owned(),
+            state_key: None,
             sender: sender.to_owned(),
             origin_server_ts: ts,
             content,
