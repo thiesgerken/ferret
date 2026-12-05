@@ -1,6 +1,15 @@
 # CHANGELOG
 
 
+## v0.41.1 (2026-12-05)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade ghcr.io/matrix-construct/tuwunel Docker tag to v2
+- chore: upgrade cachix/cachix-action action to v18.0.0
+- chore(deps): upgrade croner to 5 and jsonschema to 0.64
+- chore: Lock file maintenance
+
 ## v0.41.0 (2026-12-05)
 
 ### ✨ Introduce new features
