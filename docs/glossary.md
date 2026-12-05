@@ -8,7 +8,7 @@ lives.
 
 **Origin**:
 The external system a piece of content comes from and lives in, e.g. a Paperless instance, a mail
-account, a notes folder.
+account, a notes folder, a Matrix homeserver.
 _Avoid_: backend, provider, upstream
 
 **Chat archive**:
@@ -21,6 +21,12 @@ _Avoid_: backup, export, mirror
 The always-on linked device that receives a messenger account's messages and writes them to its
 chat archive. It never sends.
 _Avoid_: bridge, bot, client
+
+**Bridge**:
+A Matrix appservice that mirrors a messenger account into rooms on a homeserver, such as
+mautrix-whatsapp. The homeserver, not the bridge, is the origin of what it mirrors; a bridge is
+neither a collector nor a chat archive.
+_Avoid_: collector, puppet, relay
 
 **Document**:
 The unit of content ferret indexes and returns. What a document is (a file, a mail, a fact, a chat
