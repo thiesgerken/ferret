@@ -810,8 +810,28 @@ async fn appending_puts_the_segments_a_full_rebuild_would(pool: PgPool) {
         "{log}"
     );
     assert_eq!(stats["deleted"], 0, "{stats}");
+    let after_first_append = documents(&server, &pool).await.len();
+    assert!(after_first_append > before);
+
+    // The next append starts from the anchor the first one wrote, after it cut new segments.
+    for n in 0..4 {
+        homeserver.send(&alice, &room, &long(200 + n)).await;
+    }
+    due(&server, &id).await;
+    let (status, error, stats, log) = execute(&worker, wid, &pool).await;
+    assert_eq!(status, "succeeded", "{error:?}");
+    assert!(
+        log.contains("0 rooms rebuilt, 1 rooms appended to"),
+        "{log}"
+    );
+    assert_eq!(stats["deleted"], 0, "{stats}");
     let appended = snapshot(&server, &pool).await;
-    assert!(appended.len() > before);
+    assert!(appended.len() > after_first_append);
+    let text: String = appended
+        .iter()
+        .map(|doc| doc[3].as_str().unwrap())
+        .collect();
+    assert!((200..204).all(|n| text.contains(&format!("Longsentinel{n} "))));
 
     // A full rebuild of the same room puts nothing new and removes nothing.
     sqlx::query("update connections set state = '{}'")
