@@ -6,7 +6,7 @@ The `matrix` built-in plugin indexes the joined rooms of one Matrix account over
 
 - **An access token with full access to the account** you want searchable. The client-server API has no read-only token. Typically this is your personal account with a long-lived token, for example a MAS compatibility token. A token that expires fails runs until you replace it.
 - **The rooms to index are joined and unencrypted.** Bridges therefore have to run with their own end-to-end encryption turned off. Encrypted rooms are skipped and counted in Activity. A room that turns on encryption loses its segments at the next run.
-- **Double puppeting is optional.** Without it, your own messages sent from the phone reach Matrix through the bridge's ghost of your account and show up under its messenger name. With it, they arrive as your account and render as `Me`.
+- **Double puppeting is optional.** Without it, your own messages sent from the phone reach Matrix through the bridge's ghost of your account and show up under its messenger name. That ghost also joins a direct chat's portal once you write from the phone, so the chat counts as `group`, and without a room name it is titled with its room ID. With double puppeting, your messages arrive as your account and render as `Me`, and direct chats stay `direct`.
 - **Workers reach the homeserver directly**, inside the cluster rather than through the public ingress. Redirects are not followed.
 
 ferret neither deploys nor configures bridges. How much history a bridge backfills into a portal is set in that bridge, not in ferret.
@@ -37,7 +37,7 @@ Indexed are the account's joined rooms that are neither encrypted nor spaces. In
 
 Rooms become segments like the other chat plugins' (see [WhatsApp](whatsapp.md#documents-and-privacy-boundaries)): Markdown with a bold sender line and UTC time per message, split at pauses of at least 24 hours or about 8,000 characters, one thread per room.
 
-- **Source:** `<source root>/<network>`, where the network is the protocol ID from the room's `m.bridge` state (such as `chat/matrix/whatsapp` or `chat/matrix/signal`), and `<source root>/native` for rooms without a bridge. Restricting a search to one network is a source filter.
+- **Source:** `<source root>/<network>`, where the network is the protocol ID from the room's `m.bridge` state (such as `chat/matrix/whatsapp` or `chat/matrix/signal`), and `<source root>/native` for rooms without a bridge, including rooms whose `m.bridge` was cleared. An `m.bridge` without a protocol ID usable as a source name fails the run. Restricting a search to one network is a source filter.
 - **Title:** the room name, else the display name of the other member of a direct chat, else the room ID.
 - **Kind:** `direct` when the room has exactly one joined member besides the account and the bridge bot, otherwise `group`.
 - **Thread:** the room ID.
