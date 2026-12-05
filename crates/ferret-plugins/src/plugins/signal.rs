@@ -109,7 +109,7 @@ impl ChatOrigin for ArchiveClient {
             });
         Ok(Journal {
             high: archive.high,
-            collector: format!("collector status {status}, last received envelope {last_received}"),
+            status: format!("Local archive only; collector status {status}, last received envelope {last_received}"),
         })
     }
 
@@ -246,7 +246,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
     )?;
     let settings = Settings {
         url,
-        expected_store_id: config.expected_store_id,
+        identity: config.expected_store_id,
         allow_chats: config.allow_chats,
         block_chats: config.block_chats,
     };
@@ -254,7 +254,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         http: chat::http_client()?,
         url: settings.url.clone(),
         token: config.token,
-        expected_store_id: settings.expected_store_id.clone(),
+        expected_store_id: settings.identity.clone(),
         requests: AtomicUsize::new(0),
     };
     let previous = if run.state == json!({}) {
@@ -277,7 +277,10 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         &mut stats,
     )
     .await?;
-    Ok(Outcome { state, stats })
+    Ok(Outcome {
+        state: serde_json::to_value(state)?,
+        stats,
+    })
 }
 
 fn shared_chat(chat: &Chat) -> chat::Chat<'_> {
@@ -322,6 +325,7 @@ fn shared_message(message: &Message) -> chat::Message<'_> {
             .collect(),
         body: message.text.as_deref().filter(|text| !text.is_empty()),
         segment_meta: Map::new(),
+        url: None,
     }
 }
 

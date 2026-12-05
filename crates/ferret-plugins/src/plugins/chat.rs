@@ -55,6 +55,8 @@ pub struct Message<'a> {
     pub body: Option<&'a str>,
     /// Recorded in the metadata of a segment this message opens, next to its ID.
     pub segment_meta: Map<String, Value>,
+    /// Where the message opens at its origin; the URL of a segment this message opens.
+    pub url: Option<String>,
 }
 
 /// Attachment metadata; the binary itself is never indexed.
@@ -76,20 +78,7 @@ pub fn validate_connection(
     token: &str,
     expected_store_id: &str,
 ) -> Result<String, PluginError> {
-    let url = reqwest::Url::parse(url)
-        .map_err(|_| format!("{plugin} requires an absolute HTTP(S) archive URL"))?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(format!(
-            "{plugin} requires an HTTP(S) URL without credentials, query or fragment"
-        )
-        .into());
-    }
+    let url = origin_url(plugin, url)?;
     if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(
             format!("{plugin} requires a 64-character hexadecimal archive bearer token").into(),
@@ -102,6 +91,26 @@ pub fn validate_connection(
     {
         return Err(format!(
             "{plugin} expected_store_id must be 32 lowercase hexadecimal characters"
+        )
+        .into());
+    }
+    Ok(url)
+}
+
+/// Checks an origin's API root (HTTP(S) without credentials, query or fragment) and returns it
+/// without a trailing slash. `plugin` names the plugin in errors.
+pub fn origin_url(plugin: &str, url: &str) -> Result<String, PluginError> {
+    let url = reqwest::Url::parse(url)
+        .map_err(|_| format!("{plugin} requires an absolute HTTP(S) URL"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(format!(
+            "{plugin} requires an HTTP(S) URL without credentials, query or fragment"
         )
         .into());
     }
@@ -307,7 +316,7 @@ impl<'a> Segments<'a> {
             content_type: ContentType::Markdown,
             title: Some(self.chat.title.clone()),
             text,
-            url: None,
+            url: first.url.clone(),
             thread: Some(self.chat.id.to_owned()),
             parent: None,
             authors: Vec::new(),
@@ -318,11 +327,14 @@ impl<'a> Segments<'a> {
     }
 }
 
-/// What a connection selects from its chat archive; a change forces a full reconciliation.
+/// What a connection selects from its origin; a change forces a full reconciliation.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub url: String,
-    pub expected_store_id: String,
+    /// The identity the connection pins its origin to.
+    // The chat archives' stored cursors name it after their store ID.
+    #[serde(rename = "expected_store_id")]
+    pub identity: String,
     pub allow_chats: BTreeSet<String>,
     pub block_chats: BTreeSet<String>,
 }
@@ -345,8 +357,8 @@ pub struct Cursor<C, K> {
 /// The change journal's current head.
 pub struct Journal<K> {
     pub high: K,
-    /// The collector's health, for the run log.
-    pub collector: String,
+    /// The origin's state, for the run log.
+    pub status: String,
 }
 
 /// An origin's journal can no longer replay from a checkpoint; reconciliation restarts in
@@ -383,6 +395,10 @@ pub trait ChatOrigin {
     async fn recheck(&self, checkpoint: &Self::Checkpoint) -> Result<(), PluginError>;
     /// Whether the plugin indexes this kind of chat at all, before the connection's filters.
     fn indexable(chat: &Self::Chat) -> bool;
+    /// The source a chat's segments go to, at or below the connection's source root.
+    fn source(root: &str, _chat: &Self::Chat) -> String {
+        root.to_owned()
+    }
     async fn ingest_chat(
         &self,
         run: &Run,
@@ -400,7 +416,7 @@ pub async fn reconcile<A: ChatOrigin>(
     previous: Option<&Cursor<A::Chat, A::Checkpoint>>,
     cursor_version: u32,
     stats: &mut RunStats,
-) -> Result<Value, PluginError> {
+) -> Result<Cursor<A::Chat, A::Checkpoint>, PluginError> {
     match reconcile_from(run, origin, settings, previous, cursor_version, stats).await {
         Err(error) if error.is::<Expired>() => {
             run.log.line(
@@ -419,10 +435,9 @@ async fn reconcile_from<A: ChatOrigin>(
     previous: Option<&Cursor<A::Chat, A::Checkpoint>>,
     cursor_version: u32,
     stats: &mut RunStats,
-) -> Result<Value, PluginError> {
+) -> Result<Cursor<A::Chat, A::Checkpoint>, PluginError> {
     let start = origin.journal().await?;
-    run.log
-        .line(format!("Local archive only; {}", start.collector));
+    run.log.line(start.status);
     let full = previous.is_none_or(|cursor| cursor.settings != *settings);
     let beginning = if full {
         &start.high
@@ -471,12 +486,12 @@ async fn reconcile_from<A: ChatOrigin>(
         stats.deleted,
         chats.len()
     ));
-    Ok(serde_json::to_value(Cursor {
+    Ok(Cursor {
         version: cursor_version,
         checkpoint: end.high,
         settings: settings.clone(),
         chats,
-    })?)
+    })
 }
 
 fn validate_filters<C>(
@@ -516,12 +531,14 @@ async fn rebuild<A: ChatOrigin>(
     stats: &mut RunStats,
 ) -> Result<(), PluginError> {
     for id in affected {
-        let sync = run.api.start_thread_sync(&run.source, id).await?.sync_id;
+        let chat = chats.get(id);
+        // ponytail: a chat gone from the inventory has no source of its own left; a full run's
+        // root sync sweeps it below the root. Incremental runs of an origin with per-chat sources
+        // need the previous inventory's source here.
+        let source = chat.map_or_else(|| run.source.clone(), |chat| A::source(&run.source, chat));
+        let sync = run.api.start_thread_sync(&source, id).await?.sync_id;
         syncs.push(sync);
-        if let Some(chat) = chats
-            .get(id)
-            .filter(|chat| A::indexable(chat) && settings.allows(id))
-        {
+        if let Some(chat) = chat.filter(|chat| A::indexable(chat) && settings.allows(id)) {
             origin.ingest_chat(run, chat, stats).await?;
         }
     }
