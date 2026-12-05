@@ -227,7 +227,8 @@ impl Homeserver {
                 "m.room.name" => room.name = text("name"),
                 "m.room.encryption" => room.encrypted = true,
                 "m.room.create" => room.space = event.content["type"] == "m.space",
-                // ponytail: the first bridge wins; a portal of two bridges is unheard of.
+                // ponytail: of several bridge events, whichever the homeserver lists first wins;
+                // a portal of two bridges is unheard of.
                 "m.bridge" if room.network.is_none() => {
                     let network = event.content["protocol"]["id"]
                         .as_str()
