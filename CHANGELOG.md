@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.42.1 (2026-12-05)
+
+### ⚡️ Improve performance
+
+- perf(test): jump the scope-cache test's clock instead of waiting a minute
+
 ## v0.42.0 (2026-12-05)
 
 ### ✨ Introduce new features
