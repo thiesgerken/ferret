@@ -31,25 +31,25 @@ let
       pkgs.cmake
     ];
   };
-  # Every release bumps the workspace version, which would rebuild all dependencies. Their source
-  # pins every workspace member to 0.0.0 instead (cargo's default for a package without a version),
-  # in Cargo.toml and Cargo.lock alike, so `--locked` still holds.
-  lock = builtins.readFile ../Cargo.lock;
-  members = map (package: package.name) (
-    builtins.filter (package: !(package ? source)) (builtins.fromTOML lock).package
-  );
-  lockEntry = memberVersion: name: ''
-    name = "${name}"
-    version = "${memberVersion}"
-  '';
+  versionStable = import ./version-stable.nix { inherit pkgs; };
+  # The checks ship nothing, so they see the placeholder version and keep their hashes across the
+  # release commit. Only the shipped packages build with the real one.
+  checked = common // {
+    src = versionStable.toSource {
+      root = ../.;
+      fileset = sources;
+    };
+    version = versionStable.placeholder;
+  };
+  # Every release bumps the workspace version, which would rebuild all dependencies, the shipped
+  # packages' too. Their source pins every workspace member to the placeholder instead, in
+  # Cargo.toml and Cargo.lock alike, so `--locked` still holds.
   depsSrc = craneLib.mkDummySrc {
     src = lib.fileset.toSource {
       root = ../.;
       fileset = lib.fileset.difference sources ../Cargo.lock;
     };
-    cargoLock = builtins.toFile "Cargo.lock" (
-      builtins.replaceStrings (map (lockEntry version) members) (map (lockEntry "0.0.0") members) lock
-    );
+    cargoLock = builtins.toFile "Cargo.lock" (versionStable.readFile ../Cargo.lock);
     cleanCargoTomlFilter =
       path:
       craneLib.filters.cargoTomlDefault path
@@ -80,7 +80,7 @@ let
   # The checks ship nothing, so they skip release optimization and debug info, which dominate
   # compiling and linking the test binaries. Their deps need artifacts of their own: cargo
   # fingerprints differ per profile and env.
-  dev = common // {
+  dev = checked // {
     CARGO_PROFILE = "";
     CARGO_PROFILE_DEV_DEBUG = "0";
   };
@@ -144,7 +144,7 @@ in
     cargoArtifacts
     ;
   checks = {
-    rust-fmt = craneLib.cargoFmt common;
+    rust-fmt = craneLib.cargoFmt checked;
     rust-clippy = craneLib.cargoClippy (
       dev
       // {
