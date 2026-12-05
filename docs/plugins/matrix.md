@@ -52,6 +52,12 @@ Rooms become segments like the other chat plugins' (see [WhatsApp](whatsapp.md#d
 
 ## Reconciliation and status
 
-Every run is a full reconciliation: it reads every indexable room in full, puts the segments (unchanged ones come back `unchanged`, without re-embedding) and sweeps what no longer exists. Activity logs the rooms in total, the encrypted rooms skipped and the rooms rebuilt.
+The first run is a full reconciliation: it reads every indexable room in full, puts the segments (unchanged ones come back `unchanged`, without re-embedding) and sweeps what no longer exists.
+
+Later runs ask the homeserver's `/sync` which rooms changed since the previous successful run, and rebuild only those, each in full. A room counts as changed when anything happened in it: a new or edited message, a redaction, a rename, a member's new display name, encryption turned on. Rooms the account left count too, and lose their segments. A run without changes costs one `/sync` request and the identity check. Changes that arrive while a run rebuilds rooms are picked up by the same run or the next one.
+
+A full reconciliation runs again after a failed run, when the connection's configuration changes, and when the homeserver rejects the saved sync token. Whether a homeserver rejects an unknown or outdated token is up to the homeserver: Synapse does, while tuwunel treats an unknown token as a sync from the start, so every room counts as changed.
+
+Activity logs the rooms in total, the encrypted rooms skipped and the rooms rebuilt.
 
 A successful run says nothing about whether a bridge still receives messages: the client-server API has no standard way to read bridge health. Watch the bridges with the cluster's own monitoring.
