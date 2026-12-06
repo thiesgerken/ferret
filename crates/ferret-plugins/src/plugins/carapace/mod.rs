@@ -77,7 +77,7 @@ pub async fn run(run: &Run) -> Result<Outcome, PluginError> {
         "files": "markdown, skills/ apart",
         "sessions": "summary and own turns in one thread",
         "titles": git::TITLES,
-        "turn_meta": "session, session_title, session_started, session_origin, models",
+        "turn_meta": "session, session_title, session_started, session_origin (user, automation), models",
     });
     let stats = match repository.changes(&indexing).await? {
         Ok(changes) => repository.apply(changes).await?,
@@ -767,7 +767,7 @@ mod tests {
                 "session": "s-backup",
                 "session_title": "Nightly backup check",
                 "session_started": "2026-09-07T03:00:00Z",
-                "session_origin": "job",
+                "session_origin": "automation",
                 "models": ["anthropic:claude-sonnet-4-5"],
             })
         );

@@ -49,8 +49,8 @@ fn commit(repo: &Path, message: &str) {
     );
 }
 
-/// A knowledge repository: carapace's rendered mirror, a session archive of either schema version,
-/// and a skill with its lockfile.
+/// A knowledge repository: carapace's rendered mirror, session archives of several schema
+/// versions, and a skill with its lockfile.
 fn repository(dir: &Path) {
     git(dir, &["init", "-q", "-b", "main"]);
     for entry in [
@@ -165,17 +165,17 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
     assert!(worker.work_once(worker_id, Duration::ZERO).await.unwrap());
 
     assert_eq!(latest_run(&server, &cookie).await["status"], "SUCCEEDED");
-    // Two session summaries with 4 + 1 distinct facts, the trip's three turns and the backup
-    // check's one, a week and a month, the mirror's README and the skill. The per-category facts
-    // files repeat the session facts and stay out, so do the skill's lockfile and other files than
-    // Markdown.
+    // Two session summaries with 4 + 1 distinct facts, the trip's three turns, the backup check's
+    // one and the digest's two, a week and a month, the mirror's README and the skill. The
+    // per-category facts files repeat the session facts and stay out, so do the skill's lockfile
+    // and other files than Markdown.
     assert_eq!(
         documents_per_source(&pool).await,
         BTreeMap::from([
             ("carapace/digests".to_owned(), 2),
             ("carapace/facts".to_owned(), 5),
             ("carapace/files".to_owned(), 1),
-            ("carapace/sessions".to_owned(), 6),
+            ("carapace/sessions".to_owned(), 8),
             ("carapace/skills".to_owned(), 1),
         ])
     );
@@ -194,17 +194,19 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
             ("turn:s-trip:19", Some("turn:s-trip:15")),
         ])
     );
-    // Either schema version's turns name the session's origin the same way.
+    // Every schema version's turns name the session's origin the same way.
     assert_eq!(
         sqlx::query_as::<_, (String, Value)>(
             "select external_id, meta -> 'session_origin' from documents
-             where external_id in ('turn:s-trip:1', 'turn:s-backup:0') order by external_id",
+             where external_id in ('turn:s-trip:1', 'turn:s-backup:0', 'turn:s-digest:0')
+             order by external_id",
         )
         .fetch_all(&pool)
         .await
         .unwrap(),
         [
-            ("turn:s-backup:0".to_owned(), json!("job")),
+            ("turn:s-backup:0".to_owned(), json!("automation")),
+            ("turn:s-digest:0".to_owned(), json!("user")),
             ("turn:s-trip:1".to_owned(), json!("user")),
         ]
     );
@@ -329,7 +331,7 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
             .starts_with(&format!("{ARCHIVE}: ")),
         "{torn}"
     );
-    assert_eq!(documents_per_source(&pool).await["carapace/sessions"], 5);
+    assert_eq!(documents_per_source(&pool).await["carapace/sessions"], 7);
 
     std::fs::write(&archive, &shortened).unwrap();
     std::fs::remove_file(repo.path().join(TRIP)).unwrap();
@@ -340,8 +342,8 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
     let documents = documents_per_source(&pool).await;
     assert_eq!(
         (documents["carapace/sessions"], documents["carapace/facts"]),
-        (4, 3),
-        "the Talos summary, the trip's two turns and the backup check's one"
+        (6, 3),
+        "the Talos summary, the trip's two turns, the backup check's one and the digest's two"
     );
 
     // A run under other indexing settings makes the next run a full sync, which puts everything
@@ -389,8 +391,8 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
         .unwrap();
     assert_eq!(stale, 0);
     assert_eq!(
-        full["stats"]["unchanged"], 11,
-        "1 session, 3 facts, 2 digests, 2 files, 3 turns"
+        full["stats"]["unchanged"], 13,
+        "1 session, 3 facts, 2 digests, 2 files, 5 turns"
     );
 
     // carapace moves the session to another month's directory. The file's documents are put
