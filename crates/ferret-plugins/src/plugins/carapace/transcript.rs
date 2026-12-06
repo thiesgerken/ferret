@@ -28,17 +28,17 @@ const DETAIL_ARGS: [&str; 6] = ["command", "path", "file_path", "pattern", "url"
 /// tells them apart.
 const SECURITY_CHECKS: [&str; 3] = ["proxy_domain", "credential_access", "git_push"];
 
-/// A conversational user message and everything up to the next one.
+/// The user messages of one turn and everything up to the next turn.
 #[derive(Debug)]
 pub struct Turn {
-    /// The user message's seq, which identifies the turn within its session.
+    /// The first user message's seq, which identifies the turn within its session.
     pub seq: usize,
-    /// The user message on one line, `None` for one of attachments only.
+    /// The first user message on one line, `None` for one of attachments only.
     pub title: Option<String>,
     pub text: String,
     /// The models that answered, in order.
     pub models: Vec<String>,
-    /// When the user sent the message.
+    /// When the first message was sent.
     pub created_at: Option<DateTime<Utc>>,
     /// The time of the turn's latest event, slash commands within it apart.
     pub modified_at: Option<DateTime<Utc>>,
@@ -47,19 +47,35 @@ pub struct Turn {
 /// The turns of a session's history. What comes before the first user message belongs to none.
 pub fn turns(history: &[Event]) -> Vec<Turn> {
     let results = tool_results(history);
-    let starts: Vec<(usize, &UserMessage)> = (0..history.len())
-        .filter_map(|seq| Some((seq, user_message(history, seq)?)))
-        .collect();
+    let starts = turn_starts(history);
     starts
         .iter()
         .enumerate()
-        .map(|(index, &(seq, message))| {
-            let end = starts
-                .get(index + 1)
-                .map_or(history.len(), |(next, _)| *next);
-            turn(seq, message, history, seq + 1..end, &results)
+        .map(|(index, &seq)| {
+            let end = starts.get(index + 1).copied().unwrap_or(history.len());
+            turn(history, seq..end, &results)
         })
         .collect()
+}
+
+/// The seqs of the user messages that start a turn, by carapace's own rule: a message joins the
+/// turn already open if it carries that turn's `turn_id` (messages the turn started with, and
+/// messages handed to it while it ran), and one without a `turn_id`, written before turns had
+/// ids, always starts a turn.
+fn turn_starts(history: &[Event]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut open_turn: Option<&str> = None;
+    for seq in 0..history.len() {
+        let Some(message) = user_message(history, seq) else {
+            continue;
+        };
+        let turn_id = message.turn_id.as_deref();
+        if turn_id.is_none() || turn_id != open_turn {
+            starts.push(seq);
+        }
+        open_turn = turn_id;
+    }
+    starts
 }
 
 /// The result of each tool call, by the call's seq. Results name their call's `tool_id`. Events
@@ -108,16 +124,16 @@ fn user_message(history: &[Event], seq: usize) -> Option<&UserMessage> {
     (!(message.content.starts_with('/') && answered_by_server)).then_some(message)
 }
 
-/// The turn opened by `message` at `seq`, with the events in `rest` up to the next user message.
-fn turn(
-    seq: usize,
-    message: &UserMessage,
-    history: &[Event],
-    rest: Range<usize>,
-    results: &HashMap<usize, &ToolResult>,
-) -> Turn {
+/// The turn of the events in `events`, which start with its first user message: each message,
+/// with what the agent said and did after it.
+fn turn(history: &[Event], events: Range<usize>, results: &HashMap<usize, &ToolResult>) -> Turn {
+    let messages: Vec<(usize, &UserMessage)> = events
+        .clone()
+        .filter_map(|seq| Some((seq, user_message(history, seq)?)))
+        .collect();
+    let (seq, first) = messages[0];
     let mut models: Vec<String> = Vec::new();
-    for event in &history[rest.clone()] {
+    for event in &history[events.clone()] {
         if let Event::Assistant(answer) = event
             && let Some(model) = answer.usage.as_ref().and_then(|usage| usage.model.as_ref())
             && !models.contains(model)
@@ -125,33 +141,48 @@ fn turn(
             models.push(model.clone());
         }
     }
-    let mut text = format!(
-        "{}\n\n{}",
-        header(message.timestamp, "User"),
-        user_text(message)
-    );
-    if let Some((at, agent)) = agent_part(history, rest.clone(), results) {
-        let speaker = if models.is_empty() {
-            "Agent".to_owned()
-        } else {
-            format!("Agent ({})", models.join(", "))
-        };
-        // A rule between the speakers, never above the first: ferret would read it as front matter.
-        text.push_str(&format!("\n\n---\n{}\n\n{agent}", header(at, &speaker)));
+    let agent = if models.is_empty() {
+        "Agent".to_owned()
+    } else {
+        format!("Agent ({})", models.join(", "))
+    };
+    let mut sections: Vec<String> = Vec::new();
+    for (index, &(at, message)) in messages.iter().enumerate() {
+        sections.push(format!(
+            "{}\n\n{}",
+            header(message.timestamp, &sender(message)),
+            user_text(message)
+        ));
+        let until = messages
+            .get(index + 1)
+            .map_or(events.end, |(next, _)| *next);
+        if let Some((started_at, part)) = agent_part(history, at + 1..until, results) {
+            sections.push(format!("{}\n\n{part}", header(started_at, &agent)));
+        }
     }
-    let modified_at = history[rest]
-        .iter()
-        .filter(|event| !matches!(event, Event::User(_)))
-        .filter_map(Event::timestamp)
-        .chain(message.timestamp)
+    let modified_at = events
+        .filter_map(|seq| match &history[seq] {
+            // A slash command the server answered isn't part of the turn.
+            Event::User(_) => user_message(history, seq)?.timestamp,
+            event => event.timestamp(),
+        })
         .max();
     Turn {
         seq,
-        title: Some(one_line(&message.content, TITLE_CHARS)).filter(|title| !title.is_empty()),
-        text: cap(text),
+        title: Some(one_line(&first.content, TITLE_CHARS)).filter(|title| !title.is_empty()),
+        // A rule between the speakers, never above the first: ferret would read it as front matter.
+        text: cap(sections.join("\n\n---\n")),
         models,
-        created_at: message.timestamp,
+        created_at: first.timestamp,
         modified_at,
+    }
+}
+
+/// Who sent a message: the user, or the automation whose run it started.
+fn sender(message: &UserMessage) -> Cow<'_, str> {
+    match &message.trigger {
+        Some(trigger) => format!("Automation ({})", trigger.automation_name).into(),
+        None => "User".into(),
     }
 }
 
@@ -327,6 +358,61 @@ mod tests {
         assert!(
             turns.iter().all(|turn| !turn.text.contains("Good evening")),
             "the greeting before the first user message"
+        );
+    }
+
+    #[test]
+    fn a_turn_holds_every_message_with_its_turn_id_and_names_the_automation_that_sent_one() {
+        let archive =
+            include_str!("../../../fixtures/carapace/sessions/2026/12/s-digest/conversation.json");
+        let turns = turns(&archive::parse(archive).unwrap().history);
+
+        assert_eq!(
+            turns.iter().map(|turn| turn.seq).collect::<Vec<_>>(),
+            [0, 6]
+        );
+        let digest = &turns[0];
+        assert_eq!(
+            digest.title.as_deref(),
+            Some("Write this morning's digest: calendar, open tasks, weather.")
+        );
+        assert_eq!(
+            digest.text,
+            "**2026-12-01 06:00 UTC · Automation (Morning digest)**\n\n\
+             Write this morning's digest: calendar, open tasks, weather.\n\n---\n\
+             **2026-12-01 06:00 UTC · User**\n\nLeave out the weather today.\n\n---\n\
+             **2026-12-01 06:00 UTC · Agent (anthropic:claude-sonnet-4-5)**\n\n\
+             - **exec** `calendar today`\n  - ok · 1 line, 14 B\n\n---\n\
+             **2026-12-01 06:00 UTC · User**\n\nPut the dentist first.\n\n---\n\
+             **2026-12-01 06:00 UTC · Agent (anthropic:claude-sonnet-4-5)**\n\n\
+             Good morning! First up: the dentist at 09:00."
+        );
+        assert_eq!(
+            digest.created_at,
+            Some("2026-12-01T06:00:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            digest.modified_at,
+            Some("2026-12-01T06:00:20Z".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn a_message_without_a_turn_id_starts_a_turn_of_its_own() {
+        let history: Vec<Event> = serde_json::from_value(json!([
+            {"role": "user", "content": "one", "turn_id": "t-1"},
+            {"role": "user", "content": "two"},
+            {"role": "user", "content": "three"},
+            {"role": "user", "content": "four", "turn_id": "t-1"},
+        ]))
+        .unwrap();
+
+        assert_eq!(
+            turns(&history)
+                .iter()
+                .map(|turn| turn.seq)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3]
         );
     }
 

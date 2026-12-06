@@ -130,12 +130,12 @@ change its rendering freely.
 - Fact `meta`: `category`, `subject`, `source_kind`, `confidence`, `durability`, `valid_until`,
   `session_id`. Summary `meta`: `week_key`, `month_key`,
   `provenance`. Turn `meta`: `session`, `session_title`, `session_started`,
-  `session_origin` (who started the session, `user` or `job`), `models` (the session's). Digest
+  `session_origin` (who started the session, `user` or `automation`), `models` (the session's). Digest
   `meta`: `level`, `period_key`, `provenance`.
 - A session's summary and turns share the source and the thread (`session_id`), since hits collapse
   per source and thread. Each turn's `parent` is the turn before it; the summary has none.
-- A turn's `title` is the user message on one line (120 characters), its `authors` the models that
-  answered in it (not the user), `created_at` the user message's timestamp (null for events
+- A turn's `title` is its first user message on one line (120 characters), its `authors` the models
+  that answered in it (not the user), `created_at` that message's timestamp (null for events
   carapace stored before stamping them, no fallback) and `modified_at` its latest event's.
 - `created_at` (and `modified_at`) of summaries, facts and digests is when carapace extracted the
   record, the only timestamp the mirror has. A re-extraction moves it. A summary therefore sorts
@@ -174,18 +174,26 @@ change its rendering freely.
 session's whole event history: `schema_version`, `session` (`session_id`, `title`, `created_at`,
 ...) and `history`, whose list index is an event's `seq`. Version 1 names the session's
 `channel_type` (`cli`, `web`, `job`, ...), version 2 its `origin` (`user` or `job`) and `job_id`.
-The plugin reads both as the turn meta's `session_origin`, a version 1 `job` channel as `job` and
-any other as `user` (carapace's own migration), and ignores `job_id`, which version 1 lacks. An archive is rewritten
-only when its session is committed again, so both versions stay in a repository. The plugin finds
+Version 3 renames jobs to automations (`origin` `user` or `automation`, `automation_id`), version 4
+replaces `automation_id` with `owner`, what the session belongs to when committed. The plugin reads
+all of them as the turn meta's `session_origin`, `user` or `automation`: a version 1 `job` channel
+and a version 2 `job` origin as `automation`, any other channel as `user` (carapace's own
+migration). It ignores `job_id`, `automation_id` and `owner`, which version 1 lacks and which
+answer another question than who started the session. An archive is rewritten only when its
+session is committed again, so all versions stay in a repository. The plugin finds
 them by file name, like carapace does, since `path_prefix` is configurable. It renders one document
 per turn, after [ferret-ingest-agents](https://github.com/jkuball/ferret-ingest-agents)' default
 turn format:
 
-- A turn is a conversational user message and everything up to the next one. A user line starting
-  with `/` is a slash command, left out, only if a `command` event follows it (carapace's own
-  `memory/input.py` rule). Events before the first user message are dropped.
-- `**<YYYY-MM-DD HH:MM UTC> · User**` and `**… · Agent (<model>)**` headers, a `---` rule between
-  them (never at the top, where it would read as front matter), the text as written, attachments as
+- A turn is a conversational user message and everything up to the next turn. A later message
+  joins it if it carries the open turn's `turn_id`, carapace's own rule (`session/transcript.py`):
+  messages a turn starts with and messages handed to it while it runs. A message without a
+  `turn_id`, written before turns had ids, always starts one. A user line starting with `/` is a
+  slash command, left out, only if a `command` event follows it (carapace's own `memory/input.py`
+  rule). Events before the first user message are dropped.
+- `**<YYYY-MM-DD HH:MM UTC> · User**` and `**… · Agent (<model>)**` headers, one per message and
+  per stretch of the agent's answer, `Automation (<name>)` instead of `User` for a message whose
+  `trigger` names the automation run that sent it, a `---` rule between them (never at the top, where it would read as front matter), the text as written, attachments as
   `[attachment: <mime>, <name>]` lines.
 - Tool calls as `- **<tool>** `<detail>``, the detail being `command`, `path`, `file_path`,
   `pattern`, `url` or `code`, else the arguments as JSON, on one line and cut at 300 characters.

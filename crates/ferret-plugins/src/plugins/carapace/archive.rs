@@ -33,7 +33,8 @@ pub struct SessionInfo {
 #[serde(rename_all = "snake_case")]
 pub enum SessionOrigin {
     User,
-    Job,
+    /// carapace called automations jobs up to schema version 2.
+    Automation,
 }
 
 /// An archive as one schema version writes it. The versions differ in how `session` names the
@@ -63,6 +64,21 @@ struct OriginV1 {
 /// Schema version 2. Its `job_id` is left unread: version 1 has none.
 #[derive(Deserialize)]
 struct OriginV2 {
+    origin: OriginV2Kind,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OriginV2Kind {
+    User,
+    Job,
+}
+
+/// Schema versions 3 and 4, which differ only in fields left unread: version 3's
+/// `automation_id`, and version 4's `owner`, which is what the session belonged to when it was
+/// committed rather than who started it.
+#[derive(Deserialize)]
+struct OriginV3 {
     origin: SessionOrigin,
 }
 
@@ -71,7 +87,7 @@ impl From<OriginV1> for SessionOrigin {
     /// user's.
     fn from(OriginV1 { channel_type }: OriginV1) -> Self {
         match channel_type.as_str() {
-            "job" => SessionOrigin::Job,
+            "job" => SessionOrigin::Automation,
             _ => SessionOrigin::User,
         }
     }
@@ -79,6 +95,15 @@ impl From<OriginV1> for SessionOrigin {
 
 impl From<OriginV2> for SessionOrigin {
     fn from(OriginV2 { origin }: OriginV2) -> Self {
+        match origin {
+            OriginV2Kind::User => SessionOrigin::User,
+            OriginV2Kind::Job => SessionOrigin::Automation,
+        }
+    }
+}
+
+impl From<OriginV3> for SessionOrigin {
+    fn from(OriginV3 { origin }: OriginV3) -> Self {
         origin
     }
 }
@@ -128,6 +153,17 @@ pub struct UserMessage {
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     pub timestamp: Option<DateTime<Utc>>,
+    /// Shared by the messages of one turn. Events written before turns had ids have none.
+    pub turn_id: Option<String>,
+    /// Set when an automation sent the message instead of the user. Older runs have none.
+    pub trigger: Option<Trigger>,
+}
+
+/// The automation run that sent a message.
+#[derive(Debug, Deserialize)]
+pub struct Trigger {
+    /// The automation's name when it fired.
+    pub automation_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +228,7 @@ pub fn parse(json: &str) -> Result<Archive, PluginError> {
     Ok(match schema_version {
         1 => serde_json::from_str::<Versioned<OriginV1>>(json)?.into(),
         2 => serde_json::from_str::<Versioned<OriginV2>>(json)?.into(),
+        3 | 4 => serde_json::from_str::<Versioned<OriginV3>>(json)?.into(),
         _ => return Err(format!("unknown archive schema_version {schema_version}").into()),
     })
 }
@@ -204,6 +241,8 @@ mod tests {
         include_str!("../../../fixtures/carapace/sessions/2026/09/s-trip/conversation.json");
     const ARCHIVE_V2: &str =
         include_str!("../../../fixtures/carapace/sessions/2026/09/s-backup/conversation.json");
+    const ARCHIVE_V4: &str =
+        include_str!("../../../fixtures/carapace/sessions/2026/12/s-digest/conversation.json");
 
     #[test]
     fn an_archive_parses_into_its_session_and_events() {
@@ -225,11 +264,11 @@ mod tests {
     }
 
     #[test]
-    fn a_version_2_archive_names_the_origin_itself() {
+    fn a_version_2_archive_names_the_origin_itself_and_a_job_is_an_automation() {
         let archive = parse(ARCHIVE_V2).unwrap();
 
         assert_eq!(archive.session.session_id, "s-backup");
-        assert_eq!(archive.session.origin, SessionOrigin::Job);
+        assert_eq!(archive.session.origin, SessionOrigin::Automation);
         assert_eq!(
             archive.session.title.as_deref(),
             Some("Nightly backup check")
@@ -243,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_session_is_a_jobs_only_on_the_job_channel() {
+    fn a_version_1_session_is_an_automations_only_on_the_job_channel() {
         let on_channel = |channel: &str| {
             let session = ARCHIVE.replace(
                 "\"channel_type\": \"cli\"",
@@ -252,9 +291,45 @@ mod tests {
             parse(&session).unwrap().session.origin
         };
 
-        assert_eq!(on_channel("job"), SessionOrigin::Job);
+        assert_eq!(on_channel("job"), SessionOrigin::Automation);
         assert_eq!(on_channel("web"), SessionOrigin::User);
         assert_eq!(on_channel("matrix"), SessionOrigin::User);
+    }
+
+    #[test]
+    fn versions_3_and_4_keep_who_started_the_session_apart_from_its_owner() {
+        let archive = parse(ARCHIVE_V4).unwrap();
+
+        assert_eq!(archive.session.session_id, "s-digest");
+        assert_eq!(
+            archive.session.origin,
+            SessionOrigin::User,
+            "owned, not started, by an automation"
+        );
+        let Event::User(prompt) = &archive.history[0] else {
+            panic!("a user event");
+        };
+        assert_eq!(prompt.turn_id.as_deref(), Some("t-1"));
+        assert_eq!(
+            prompt
+                .trigger
+                .as_ref()
+                .map(|trigger| trigger.automation_name.as_str()),
+            Some("Morning digest")
+        );
+
+        let version_3 = ARCHIVE_V4
+            .replace("\"schema_version\": 4", "\"schema_version\": 3")
+            .replace("\"origin\": \"user\"", "\"origin\": \"automation\"")
+            .replace(
+                "\"owner\": {\n      \"id\": \"morning-digest\",\n      \"kind\": \"automation\"\n    }",
+                "\"automation_id\": \"morning-digest\"",
+            );
+        assert!(version_3.contains("\"automation_id\": \"morning-digest\""));
+        assert_eq!(
+            parse(&version_3).unwrap().session.origin,
+            SessionOrigin::Automation
+        );
     }
 
     #[test]
@@ -281,6 +356,7 @@ mod tests {
     #[test]
     fn an_origin_carapace_does_not_know_fails() {
         let unknown = ARCHIVE_V2.replace("\"origin\": \"job\"", "\"origin\": \"webhook\"");
+        let job_in_version_4 = ARCHIVE_V4.replace("\"origin\": \"user\"", "\"origin\": \"job\"");
 
         assert!(
             parse(&unknown)
@@ -288,15 +364,21 @@ mod tests {
                 .to_string()
                 .starts_with("unknown variant `webhook`")
         );
+        assert!(
+            parse(&job_in_version_4)
+                .unwrap_err()
+                .to_string()
+                .starts_with("unknown variant `job`")
+        );
     }
 
     #[test]
     fn another_schema_version_or_broken_json_fails() {
-        let newer = ARCHIVE.replace("\"schema_version\": 1", "\"schema_version\": 3");
+        let newer = ARCHIVE.replace("\"schema_version\": 1", "\"schema_version\": 5");
 
         assert_eq!(
             parse(&newer).unwrap_err().to_string(),
-            "unknown archive schema_version 3"
+            "unknown archive schema_version 5"
         );
         assert!(parse(&ARCHIVE[..ARCHIVE.len() / 2]).is_err());
         assert!(parse(r#"{"schema_version": 1, "session": {}, "history": []}"#).is_err());
