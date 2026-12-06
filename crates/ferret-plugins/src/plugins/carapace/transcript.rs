@@ -147,7 +147,7 @@ fn turn(history: &[Event], events: Range<usize>, results: &HashMap<usize, &ToolR
         format!("Agent ({})", models.join(", "))
     };
     let mut sections: Vec<String> = Vec::new();
-    for (index, &(at, message)) in messages.iter().enumerate() {
+    for (index, &(message_seq, message)) in messages.iter().enumerate() {
         sections.push(format!(
             "{}\n\n{}",
             header(message.timestamp, &sender(message)),
@@ -156,7 +156,7 @@ fn turn(history: &[Event], events: Range<usize>, results: &HashMap<usize, &ToolR
         let until = messages
             .get(index + 1)
             .map_or(events.end, |(next, _)| *next);
-        if let Some((started_at, part)) = agent_part(history, at + 1..until, results) {
+        if let Some((started_at, part)) = agent_part(history, message_seq + 1..until, results) {
             sections.push(format!("{}\n\n{part}", header(started_at, &agent)));
         }
     }
