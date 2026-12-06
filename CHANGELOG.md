@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v0.43.0 (2026-12-06)
+
+### ✨ Introduce new features
+
+- feat(plugins): read carapace session archives of schema versions 3 and 4
+
+### ♻️ Refactor code
+
+- refactor(plugins): name a turn's message seq and word the archive shape check for any version
+
 ## v0.42.1 (2026-12-05)
 
 ### ⚡️ Improve performance
