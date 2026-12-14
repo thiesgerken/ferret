@@ -1,6 +1,15 @@
 # CHANGELOG
 
 
+## v0.43.2 (2026-12-14)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade Rust crate jsonschema to 0.66.1
+- chore: upgrade Rust crate serde-saphyr to 3.1.0
+- chore: upgrade traefik:v3.8 Docker digest to 2726607
+- chore: Lock file maintenance
+
 ## v0.43.1 (2026-12-14)
 
 ### ⬆️ Upgrade dependencies
