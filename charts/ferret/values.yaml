@@ -143,7 +143,7 @@ postgres:
   image:
     registry: docker.io
     repository: paradedb/paradedb
-    # -- Required with the bundled database. Pin it yourself (e.g. "v0.26.6-pg18"): the tag fixes
+    # -- Required with the bundled database. Pin it yourself (e.g. "v0.28.0-pg18"): the tag fixes
     # both the Postgres major, which refuses to start on an older data directory, and the pg_search
     # release. A chart upgrade must never change either under a running install.
     tag: ""
