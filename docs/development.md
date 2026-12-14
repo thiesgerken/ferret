@@ -136,8 +136,6 @@ Frontend updates need no Nix follow-up: the Nix build reads `frontend/package-lo
 
 `engines.npm` makes Renovate write the lockfile with npm 11, the major that ships with `nodejs_24` in the dev shell and the Nix build; without it, Renovate installs the latest npm. Raise the range together with the Node.js major in `nix/tools.nix`; a Renovate rule keeps it from moving on its own.
 
-The `overrides` entry in `frontend/package.json` lets the ESLint plugins bundled by `eslint-config-next` use the project's ESLint 10 although their peer ranges still end at 9. Without it, npm treats the conflict as unresolved and `npm ci` tries to reach the registry, which fails in the Nix sandbox. Drop it once those plugins declare ESLint 10 support.
-
 `pg_search` uses SHA-256-pinned official PostgreSQL 18 binaries; the other packages come from stable nixpkgs. After a `pg_search` version change, refresh the binary pins inside the dev shell and commit them with the update:
 
 ```sh

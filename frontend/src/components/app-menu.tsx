@@ -37,7 +37,6 @@ export function AppMenu(props: { user: FragmentType<typeof AppMenuUserFragment>;
     try {
       await logout();
       // A full page load, not a client-side push: it must drop the signed-out user's cached data.
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

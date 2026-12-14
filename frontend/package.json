@@ -11,7 +11,7 @@
     "dev": "next dev",
     "prebuild": "npm run codegen",
     "build": "next build",
-    "lint": "eslint .",
+    "lint": "oxlint",
     "pretest": "npm run codegen",
     "test": "node --import tsx --import ./test/dom.ts --test \"src/**/*.test.ts\" \"src/**/*.test.tsx\""
   },
@@ -31,7 +31,6 @@
     "urql": "^5.0.4"
   },
   "devDependencies": {
-    "@eslint/compat": "^2.1.1",
     "@graphql-codegen/cli": "^8.0.0",
     "@graphql-codegen/client-preset": "^7.0.0",
     "@graphql-typed-document-node/core": "^3.2.0",
@@ -40,17 +39,11 @@
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "eslint": "^10.12.0",
-    "eslint-config-next": "^16.4.2",
     "jsdom": "^31.0.0",
+    "oxlint": "^1.98.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
-    "typescript": "^6.0.3"
-  },
-  "overrides": {
-    "eslint-config-next": {
-      "eslint": "$eslint"
-    }
+    "typescript": "^7.0.2"
   },
   "allowScripts": {
     "esbuild": true,
