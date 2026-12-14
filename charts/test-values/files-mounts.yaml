@@ -22,4 +22,4 @@ plugins:
       mountPath: /mnt/documents
 postgres:
   image:
-    tag: v0.26.6-pg18
+    tag: v0.28.0-pg18

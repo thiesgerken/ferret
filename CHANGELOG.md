@@ -1,6 +1,13 @@
 # CHANGELOG
 
 
+## v0.43.1 (2026-12-14)
+
+### ⬆️ Upgrade dependencies
+
+- chore(nix): refresh pg_search binary pins for 0.28.0
+- chore: upgrade paradedb/paradedb Docker tag
+
 ## v0.43.0 (2026-12-06)
 
 ### ✨ Introduce new features
