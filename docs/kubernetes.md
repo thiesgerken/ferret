@@ -59,7 +59,7 @@ ingress:
       sectionName: https
 postgres:
   image:
-    tag: v0.26.6-pg18 # required, see the chart's Bundled ParadeDB section
+    tag: v0.28.0-pg18 # required, see the chart's Bundled ParadeDB section
   persistence:
     storageClassName: your-rwo-storage-class
 embedding:
