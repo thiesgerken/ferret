@@ -14,6 +14,15 @@
   "customManagers": [
     {
       "customType": "regex",
+      "managerFilePatterns": ["/^flake\\.nix$/"],
+      "matchStrings": ["presswerk\\.url\\s*=\\s*\"github:jkuball/presswerk/v(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "jkuball/presswerk",
+      "extractVersionTemplate": "^v(?<version>.*)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
       "managerFilePatterns": ["/(^|/)nix/pg-search-binaries\\.json$/"],
       "matchStrings": ["\"version\":\\s*\"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""],
       "datasourceTemplate": "github-releases",
