@@ -121,9 +121,10 @@ function ApiKeyRow({ apiKey: key, onRevoke }: { apiKey: ApiKey; onRevoke: () => 
   const t = useTranslations();
   const format = useFormatter();
   const date = (iso: string) => format.dateTime(new Date(iso), { dateStyle: "medium" });
+  const [now] = useState(() => new Date());
   const expiry = !key.expiresAt
     ? t("settings.apiKeys.neverExpires")
-    : new Date(key.expiresAt) <= new Date()
+    : new Date(key.expiresAt) <= now
       ? t("settings.apiKeys.expired", { date: date(key.expiresAt) })
       : t("settings.apiKeys.expires", { date: date(key.expiresAt) });
   const [{ fetching }, update] = useMutation(UpdateApiKeyMutation);
