@@ -124,6 +124,6 @@ raised to patch):
 | ✅ 📝 and others | `test`, `docs`, ... | none |
 
 [Presswerk's Gitmoji catalog](https://presswerk.dev/reference/analyzers/gitmoji/) is authoritative;
-the table mirrors it for v0.16.0.
+the table mirrors it for v0.30.1.
 
 Keep commits isolated: one fix or feature per commit.

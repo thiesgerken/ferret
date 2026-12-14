@@ -22,7 +22,7 @@
     };
     # The CLI runs from this input (`nix run --inputs-from . presswerk`), so CLI and declaration
     # schema always move together. Its own nixpkgs stays: that is the combination upstream tests.
-    presswerk.url = "github:jkuball/presswerk/v0.16.0";
+    presswerk.url = "github:jkuball/presswerk/v0.30.1";
   };
 
   outputs =
@@ -257,6 +257,11 @@
       );
       presswerk.default = presswerk.lib.mkRelease {
         sourceRoot = self.outPath;
+        # Presswerk cannot read the pre-0.21 credential schema. Trust only this completed release.
+        trustedPredecessor = {
+          tag = "v0.43.2";
+          commit = "862217abaf34d5c77d33479cfb13a4d6ce28f776";
+        };
         versionFiles = {
           cargoWorkspace.ferret = { };
           json = {
@@ -297,8 +302,8 @@
             # The packages are public, so `plan` and `prepare` check the previous release anonymously.
             ghcr = {
               public = true;
-              username.secret = "GITHUB_ACTOR";
-              password.secret = "GITHUB_TOKEN";
+              username.env = "GITHUB_ACTOR";
+              password.env = "GITHUB_TOKEN";
             };
             artifacts = self.packages.x86_64-linux;
           in
