@@ -40,7 +40,7 @@ the chart refuses to render without one. The quickest start is the bundled TEI:
 
 ```bash
 helm install ferret ./charts/ferret --namespace ferret --create-namespace \
-  --set ingress.hostname=ferret.example.com --set postgres.image.tag=v0.26.6-pg18 \
+  --set ingress.hostname=ferret.example.com --set postgres.image.tag=v0.28.0-pg18 \
   --set bundledTei.enabled=true --set 'embedding.models[0].bundledTei=true'
 ```
 
@@ -105,8 +105,8 @@ The presence of `external` disables the bundled PVC, Deployment and Service. All
 
 ### Database requirements
 
-The database must provide ParadeDB **`pg_search` 0.26.x**, the release ferret is tested against
-(currently 0.26.6, as in `docker-compose.yml`), and **pgvector** (`vector`). Plain AWS RDS and Google Cloud SQL do
+The database must provide ParadeDB **`pg_search` 0.28.x**, the release ferret is tested against
+(currently 0.28.0, as in `docker-compose.yml`), and **pgvector** (`vector`). Plain AWS RDS and Google Cloud SQL do
 not offer `pg_search` and cannot serve as Ferret's database.
 
 Use a database owned by the Ferret user. If that user is not a superuser, an administrator must
