@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v0.43.3 (2026-12-14)
+
+### ⬆️ Upgrade dependencies
+
+- chore(release): upgrade Presswerk to v0.30.1 and migrate publisher credentials
+- chore(frontend): replace ESLint with Oxlint and upgrade TypeScript to 7
+
+### 🐛 Fix a bug
+
+- fix(frontend): read the API key expiry clock outside of render
+
+### 🔧 Add or update configuration files
+
+- chore(renovate): track the Presswerk input tag
+
 ## v0.43.2 (2026-12-14)
 
 ### ⬆️ Upgrade dependencies

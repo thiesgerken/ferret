@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "ferret-api"
-version = "0.43.2"
+version = "0.43.3"
 dependencies = [
  "chrono",
  "reqwest",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "ferret-plugins"
-version = "0.43.2"
+version = "0.43.3"
 dependencies = [
  "async-imap",
  "base64 0.23.1",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "ferret-server"
-version = "0.43.2"
+version = "0.43.3"
 dependencies = [
  "argon2",
  "async-imap",
@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "ferret-signal-archive"
-version = "0.43.2"
+version = "0.43.3"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "ferret-whatsapp-archive"
-version = "0.43.2"
+version = "0.43.3"
 dependencies = [
  "axum",
  "reqwest",
