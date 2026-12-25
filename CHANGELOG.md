@@ -1,6 +1,12 @@
 # CHANGELOG
 
 
+## v0.43.4 (2026-12-25)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade Rust crate jsonschema to 0.67.0
+
 ## v0.43.3 (2026-12-14)
 
 ### ⬆️ Upgrade dependencies
