@@ -486,7 +486,13 @@ async fn semantic_candidates_below_the_models_min_similarity_are_dropped(pool: P
 
 #[sqlx::test(migrations = false)]
 async fn the_total_is_a_lower_bound_only_while_more_chunks_could_pass_the_cut_off(pool: PgPool) {
-    let server = start_semantic_server(pool).await;
+    let server = start_semantic_server(pool.clone()).await;
+    // Exact totals need an exact scan. The titles make these vectors all equally far apart, a
+    // degenerate HNSW graph in which a scan can't reach every chunk.
+    sqlx::query("drop index chunk_embeddings_hnsw_fake")
+        .execute(&pool)
+        .await
+        .unwrap();
     let api = server.admin_api().await;
     // The test model's `min_similarity` is 0, so every chunk passes.
     for index in 0..3 {

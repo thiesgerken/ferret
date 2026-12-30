@@ -24,7 +24,7 @@ flowchart LR
 - **Server:** Rust/axum process with public and internal listeners. It applies migrations, bootstraps users, authorizes requests, stores/chunks documents, executes search, manages connection schedules and records Activity. GraphQL and REST reuse the same domain code.
 - **Plugin workers:** independent Rust processes that advertise plugin schemas and pull due work. No inbound webhook or worker service is required. A worker reaches the origin, receives credentials only for its claimed run, and ingests using the public API with a source-limited run token.
 - **WhatsApp archive API (optional):** an independent Rust/axum container reads one wacli archive through short read-only SQLite transactions and exposes raw allowlisted archive data to the normal WhatsApp plugin. It has no ferret database access or collector lifecycle responsibility. Only its transport DTOs, without SQLite/server dependencies, are linked into standalone workers. See [setup and boundaries](plugins/whatsapp.md).
-- **Postgres:** the persistent store for users, sessions, keys, encrypted connection credentials, runs/cursors and bulk plugin inventories, documents, chunks, BM25 indexes, model vectors/cache, failures and judgments. ParadeDB and pgvector are requirements, not optional remote search services.
+- **Postgres:** the persistent store for users, sessions, keys, encrypted connection credentials, runs/cursors and bulk plugin inventories, documents and their sightings, chunks, BM25 indexes, model vectors/cache, failures and judgments. ParadeDB and pgvector are requirements, not optional remote search services.
 - **Embedding endpoints:** an OpenAI-compatible endpoint per model (a TEI, a proxy such as LiteLLM, or a cloud API), one for chunks and one for queries if they differ. The server runs the pump and checks every answer; routing, failover and serving are the endpoint's job.
 - **Proxy:** routes static pages to the frontend and `/graphql`, `/auth`, `/api`, `/mcp` to the public server. Internal port 8081 stays private. [MCP](api/mcp.md) exposes read-only search/document/source tools using scoped API keys.
 
@@ -32,7 +32,7 @@ flowchart LR
 
 ### Ingestion
 
-An HTTP producer authenticates with an API key; a plugin uses its live run token. A put checks user/source ownership and exclusions, computes document change identity, updates text and chunk rows transactionally, and records writer activity. Unchanged puts mark the document seen without rewriting chunks. Full-listing producers use sync/seen/commit to sweep absent documents. See [ingestion](ingestion.md), [indexing](indexing.md) and [plugin contract](plugins/README.md).
+An HTTP producer authenticates with an API key; a plugin uses its live run token. A put checks user/source ownership and exclusions, computes document change identity, updates text and chunk rows transactionally, and records writer activity. Unchanged puts refresh the document's sighting without rewriting the document or its chunks. Full-listing producers use sync/seen/commit to sweep absent documents. See [ingestion](ingestion.md), [indexing](indexing.md) and [plugin contract](plugins/README.md).
 
 The pump observes pending chunks, claims bounded work with database advisory locks and sends title/chunk inputs to the model's embedding endpoint. Ingestion does not wait for this network call. The same database coordinates multiple server pumps and run claims. Missing notifications are recovered by polling/reconnecting, not by requiring a separate message broker.
 
@@ -47,7 +47,8 @@ Creation makes a connection due. A registered worker claims it, receives the pre
 The files plugin stages metadata fingerprints in bounded HTTP batches in a server-owned inventory.
 Its cursor references only a successful generation and settings fingerprint. Failed/lost runs and
 remembered-exclusion resets invalidate reuse; the next worker fully reconciles even if older
-inventory rows still exist. Read-only filesystem mounts belong only to workers, consistently across
+inventory rows still exist. The table is unlogged, because losing it only costs reading the files
+again. Read-only filesystem mounts belong only to workers, consistently across
 replicas. See [mounted files](plugins/files.md) for availability checks and operational limits.
 
 ## Boundaries and failure domains

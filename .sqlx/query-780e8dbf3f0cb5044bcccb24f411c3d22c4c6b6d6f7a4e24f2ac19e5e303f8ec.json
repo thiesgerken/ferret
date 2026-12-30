@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update document_sightings s set seen_at = now()\n         from documents d\n         where d.id = s.document_id\n           and d.user_id = $1 and d.source = $2 and d.external_id = any($3)\n           and ($4::text is null or d.thread = $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "780e8dbf3f0cb5044bcccb24f411c3d22c4c6b6d6f7a4e24f2ac19e5e303f8ec"
+}

@@ -75,9 +75,11 @@ pub async fn seen(
         )));
     }
     let seen = sqlx::query!(
-        "update documents set seen_at = now()
-         where user_id = $1 and source = $2 and external_id = any($3)
-           and ($4::text is null or thread = $4)",
+        "update document_sightings s set seen_at = now()
+         from documents d
+         where d.id = s.document_id
+           and d.user_id = $1 and d.source = $2 and d.external_id = any($3)
+           and ($4::text is null or d.thread = $4)",
         caller.user_id,
         body.source,
         &body.external_ids,
@@ -118,11 +120,18 @@ pub async fn commit(
     // Checked again: a connection may have been created below the source since the start.
     connections::check_api_key_may_write(&state.pool, &caller, &sync.source, sync.thread.is_none())
         .await?;
+    // Locking a sighting waits for a concurrent put or `seen` and checks its time again, so a
+    // document reported meanwhile isn't swept. The document is locked first, in the order a put of
+    // a changed document and a cascading delete lock the two, or they would deadlock.
     let deleted = sqlx::query!(
-        "delete from documents
-         where user_id = $1 and seen_at < $3
-           and (($4::text is null and source_covers($2, source))
-             or (source = $2 and thread = $4))",
+        "with stale as (
+             select d.id from documents d join document_sightings s on s.document_id = d.id
+             where d.user_id = $1 and s.seen_at < $3
+               and (($4::text is null and source_covers($2, d.source))
+                 or (d.source = $2 and d.thread = $4))
+             for update of d, s
+         )
+         delete from documents using stale where documents.id = stale.id",
         caller.user_id,
         sync.source,
         sync.started_at,

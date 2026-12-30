@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update documents set\n                     content_type = $2, title = $3, url = $4, thread = $5, authors = $6,\n                     created_at = $7, modified_at = $8, meta = $9, text = $10,\n                     content_hash = $11, api_key_id = $12, parent = $13\n                 where id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Timestamptz",
+        "Timestamptz",
+        "Jsonb",
+        "Text",
+        "Bytea",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aa160a69c4504cc2f106e957eff74f8e80a8a8a78332e3e55304b22acee5e9f3"
+}

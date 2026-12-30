@@ -1,6 +1,31 @@
 # CHANGELOG
 
 
+## v0.43.5 (2026-12-30)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade the traefik and tuwunel images
+- chore(release): upgrade Presswerk to v0.30.2
+- chore(nix): update rust-overlay for Rust 1.101.0
+- chore: upgrade Rust to 1.101.0
+- chore: upgrade Rust crate jsonschema to 0.68.0
+
+### ⚡️ Improve performance
+
+- perf(server): refresh unchanged documents without writing their rows
+- perf(server): keep the plugin inventory out of the WAL
+
+### ✅ Add, update, or pass tests
+
+- test(server): count semantic totals with an exact scan
+
+## v0.43.4 (2026-12-25)
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade Rust crate jsonschema to 0.67.0
+
 ## v0.43.3 (2026-12-14)
 
 ### ⬆️ Upgrade dependencies

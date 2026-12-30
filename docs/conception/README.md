@@ -73,9 +73,14 @@ create table documents (
     meta          jsonb not null,
     text          text not null,
     content_hash  bytea not null,
-    seen_at       timestamptz not null,    -- bumped on every PUT, even a no-op (see sync sweep)
     api_key_id    uuid references api_keys,  -- the key that last put it, null for a plugin run's
     unique (user_id, source, external_id)
+);
+
+-- Apart from documents, so a sync that finds nothing new doesn't rewrite their wide rows.
+create table document_sightings (
+    document_id   uuid primary key references documents on delete cascade,
+    seen_at       timestamptz not null     -- bumped on every PUT, even a no-op (see sync sweep)
 );
 
 create table chunks (
@@ -195,7 +200,7 @@ chunks it. There is no chat-specific structure, see [Chats](#chats).
 All in one transaction:
 
 1. Hash the document (text plus metadata).
-2. **Same `content_hash` as stored**: bump `seen_at`, done.
+2. **Same `content_hash` as stored**: bump the sighting's `seen_at`, done.
 3. **Changed**: chunk, then diff chunks by `text_hash`. Unchanged chunks keep their embedding
    unless the title changed (it is part of the embedded input). New chunks are left to the embed
    pump, which takes cached embeddings from `embedding_cache` and sends only misses to the model's
@@ -222,8 +227,8 @@ Depends on whether a source knows its full state:
 - **Origins that report deletions** (git diff): explicit `DELETE`.
 - **Origins that can list what exists** (Paperless, IMAP accounts, a first full git ingest): start a
   sync, `PUT` changed documents and `seen` the unchanged ones, commit. The commit deletes the
-  documents below the sync's source with `seen_at < started_at`. If a run crashes before the
-  commit, nothing is deleted.
+  documents below the sync's source whose sighting has `seen_at < started_at`. If a run crashes
+  before the commit, nothing is deleted.
 - **Append-only origins** (chat exports, articles): never commit a sync. Explicit `DELETE` only.
 
 ## Chunking

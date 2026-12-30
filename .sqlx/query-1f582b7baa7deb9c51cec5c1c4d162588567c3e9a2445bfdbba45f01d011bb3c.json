@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update document_sightings set seen_at = now() where document_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f582b7baa7deb9c51cec5c1c4d162588567c3e9a2445bfdbba45f01d011bb3c"
+}

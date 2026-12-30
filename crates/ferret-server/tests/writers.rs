@@ -9,7 +9,7 @@ use sqlx::PgPool;
 
 /// A connection named "Notes" on `source` and the API of its live run, which writes like its
 /// plugin would.
-async fn notes_connection(server: &TestServer, source: &str) -> ferret_api::Client {
+pub async fn notes_connection(server: &TestServer, source: &str) -> ferret_api::Client {
     let internal = server.internal();
     let worker = internal
         .register(&WorkerRegistration {

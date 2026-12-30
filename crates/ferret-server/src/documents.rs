@@ -405,6 +405,27 @@ async fn upsert(
 ) -> Result<PutResponse, sqlx::Error> {
     let content_hash =
         Sha256::digest(serde_json::to_vec(document).expect("a document serializes")).to_vec();
+    // The common case of a sync. It must not even lock the `documents` row: a row lock writes the
+    // row's page, and with it WAL, for every unchanged document.
+    let unchanged = sqlx::query_scalar!(
+        "update document_sightings s set seen_at = now()
+         from documents d
+         where d.id = s.document_id
+           and d.user_id = $1 and d.source = $2 and d.external_id = $3
+           and d.content_hash = $4 and d.api_key_id is not distinct from $5
+         returning s.document_id",
+        user_id,
+        document.source,
+        document.external_id,
+        content_hash,
+        api_key_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = unchanged {
+        return Ok(PutResponse::Unchanged { id });
+    }
+
     let stored = sqlx::query!(
         "select id, content_hash from documents
          where user_id = $1 and source = $2 and external_id = $3
@@ -415,11 +436,19 @@ async fn upsert(
     )
     .fetch_optional(&mut *tx)
     .await?;
+    if let Some(stored) = &stored {
+        sqlx::query!(
+            "update document_sightings set seen_at = now() where document_id = $1",
+            stored.id,
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
 
     let (id, response) = match stored {
         Some(stored) if stored.content_hash == content_hash => {
             sqlx::query!(
-                "update documents set seen_at = now(), api_key_id = $2 where id = $1",
+                "update documents set api_key_id = $2 where id = $1",
                 stored.id,
                 api_key_id,
             )
@@ -432,7 +461,7 @@ async fn upsert(
                 "update documents set
                      content_type = $2, title = $3, url = $4, thread = $5, authors = $6,
                      created_at = $7, modified_at = $8, meta = $9, text = $10,
-                     content_hash = $11, seen_at = now(), api_key_id = $12, parent = $13
+                     content_hash = $11, api_key_id = $12, parent = $13
                  where id = $1",
                 stored.id,
                 content_type::as_str(document.content_type),
@@ -458,10 +487,8 @@ async fn upsert(
             let id = sqlx::query_scalar!(
                 "insert into documents
                      (id, user_id, source, external_id, content_type, title, url, thread,
-                      authors, created_at, modified_at, meta, text, content_hash, seen_at, api_key_id,
-                      parent)
-                 values (uuidv7(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), $14,
-                         $15)
+                      authors, created_at, modified_at, meta, text, content_hash, api_key_id, parent)
+                 values (uuidv7(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                  returning id",
                 user_id,
                 document.source,
@@ -480,6 +507,12 @@ async fn upsert(
                 document.parent,
             )
             .fetch_one(&mut *tx)
+            .await?;
+            sqlx::query!(
+                "insert into document_sightings (document_id, seen_at) values ($1, now())",
+                id,
+            )
+            .execute(&mut *tx)
             .await?;
             (id, PutResponse::Created { id })
         }
