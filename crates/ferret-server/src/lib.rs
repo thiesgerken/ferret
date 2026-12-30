@@ -32,6 +32,7 @@ mod inventory;
 mod judgments;
 mod mcp;
 mod model_registry;
+mod pg_search;
 mod runs;
 mod search;
 mod search_query;
@@ -50,12 +51,13 @@ pub use users::bootstrap_admin;
 
 pub type StartupError = Box<dyn std::error::Error + Send + Sync>;
 
-/// Applies pending migrations.
+/// Updates an outdated `pg_search` extension and applies pending migrations.
 ///
 /// Fails on a migration that errors or broke off on an earlier start, and on one that was
 /// edited or removed after it was applied, so a server never runs against a schema it doesn't
 /// know.
 pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {
+    pg_search::update_extension(pool).await?;
     sqlx::migrate!().run(pool).await
 }
 
