@@ -93,6 +93,10 @@ A bracket around ingestion in which everything still present at the origin is re
 whatever wasn't reported can be removed when the sync is committed.
 _Avoid_: full import, refresh
 
+**Sighting**:
+When a document was last reported as present at its origin, by a put or as seen in a sync.
+_Avoid_: last sync time, heartbeat
+
 **Sweep**:
 The removal, at the commit of a sync, of documents that weren't reported during it.
 _Avoid_: cleanup, garbage collection

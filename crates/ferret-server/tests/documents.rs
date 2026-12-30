@@ -14,6 +14,14 @@ async fn chunk_ids(pool: &PgPool) -> Vec<(Uuid, String)> {
         .unwrap()
 }
 
+/// When the only document was last put or seen.
+async fn seen_at(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
+    sqlx::query_scalar("select seen_at from document_sightings")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_put_creates_then_skips_unchanged_then_updates(pool: PgPool) {
     let server = start_server(pool.clone()).await;
@@ -21,12 +29,9 @@ async fn a_put_creates_then_skips_unchanged_then_updates(pool: PgPool) {
     let mut note = document("notes", "a.md", "Some text.");
 
     let created = api.put_document(&note).await.unwrap();
-    let seen_after_create: chrono::DateTime<chrono::Utc> =
-        sqlx::query_scalar("select seen_at from documents")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let seen_after_create = seen_at(&pool).await;
     let unchanged = api.put_document(&note).await.unwrap();
+    let seen_after_unchanged = seen_at(&pool).await;
     note.title = Some("A new title".to_owned());
     let updated = api.put_document(&note).await.unwrap();
 
@@ -34,12 +39,9 @@ async fn a_put_creates_then_skips_unchanged_then_updates(pool: PgPool) {
     assert_eq!(created, PutResponse::Created { id });
     assert_eq!(unchanged, PutResponse::Unchanged { id });
     assert_eq!(updated, PutResponse::Updated { id });
-    let seen_after_unchanged: chrono::DateTime<chrono::Utc> =
-        sqlx::query_scalar("select seen_at from documents")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let seen_after_update = seen_at(&pool).await;
     assert!(seen_after_unchanged > seen_after_create);
+    assert!(seen_after_update > seen_after_unchanged);
     assert_eq!(
         api.document(id).await.unwrap().title.unwrap(),
         "A new title"

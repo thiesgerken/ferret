@@ -6,7 +6,7 @@ A document is the complete searchable text and metadata of one origin item. A ch
 
 Documents are unique by `(user_id, source, external_id)` and have a Ferret UUID. Sources are hierarchical paths, while external ids are opaque producer identifiers. Threads group documents only within one exact source. The writer is a connection or API key, not an author: authors describe the content; writers describe how it entered Ferret.
 
-A put hashes the serialized complete document with SHA-256. An identical hash updates `seen_at` and the API-key writer but does not rechunk. Any changed field, including metadata/timestamps, produces an updated document. The existing UUID stays stable. This is a complete upsert, not a patch or an origin-version conflict check. See [HTTP ingestion](ingestion.md).
+A put hashes the serialized complete document with SHA-256. An identical hash from the same writer only refreshes the document's sighting, a row in `document_sightings` with the time it was last put or seen. The document row is neither written nor locked, so a sync without changes causes little WAL. An identical hash from another writer also updates the writer. Neither rechunks. Any changed field, including metadata/timestamps, produces an updated document. The existing UUID stays stable. This is a complete upsert, not a patch or an origin-version conflict check. See [HTTP ingestion](ingestion.md).
 
 Origin creation and modification dates are independently nullable. Unknown dates are not ingestion timestamps and never use epoch sentinels. `chunks.ts` and `chunk_embeddings.ts` preserve the document's nullable creation date, including on reused chunks/embeddings when a put changes known to unknown or unknown to known. A date-only change updates these denormalized fields without recomputing unchanged embedding inputs. Identical complete puts containing null dates remain unchanged.
 
@@ -19,7 +19,7 @@ When a document changes, text hashes match existing chunk rows where possible, e
 ```mermaid
 flowchart TD
     Put[Complete document put] --> Hash{Same document hash?}
-    Hash -->|yes| Seen[Refresh seen time and writer]
+    Hash -->|yes| Seen[Refresh sighting, and writer if another]
     Hash -->|no| Split[Split text into chunks]
     Split --> Reuse[Reuse equal-text chunk rows]
     Split --> New[Insert new chunks]
@@ -74,7 +74,7 @@ details work with keyboard, pointer and touch.
   shared indexes.
 
 The migration backfills row estimates once. Database triggers maintain them when stored content
-changes; generated chunk text-byte counts track text/title changes. Seen-time/API-key-only
+changes; generated chunk text-byte counts track text/title changes. API-key-only
 updates reuse document size estimates, but attribution is resolved afresh on snapshot refresh.
 Visible Activity tabs poll every five seconds. The server shares each user's complete
 repeatable-read snapshot for five seconds, including the global counts used for allocation, so
@@ -87,7 +87,7 @@ Row estimates precede final TOAST compression/page placement and do not account 
 space, dead tuples, page padding, TOAST bookkeeping, visibility/free-space maps or maintenance
 effects. Allocated physical indexes can retain free space after deletion and their allocation
 changes with other current content. Non-content tables (users, connections, runs, sessions,
-embedding failures/errors), WAL and backups are excluded.
+sightings, inventories, embedding failures/errors), WAL and backups are excluded.
 
 The **shared embedding cache is excluded**: it spans writers/users, includes query vectors and
 survives document deletion. Original files and binary assets remain at the origin and are not

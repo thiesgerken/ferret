@@ -90,9 +90,9 @@ async fn lists_every_document_newest_first_with_facet_counts(pool: PgPool) {
              returning id
          )
          insert into documents (id, user_id, source, external_id, content_type, authors,
-                                created_at, modified_at, meta, text, content_hash, seen_at)
+                                created_at, modified_at, meta, text, content_hash)
          select uuidv7(), id, 'mail/personal', 'bobs', 'plain', '{Bob}', now(), now(), '{}', 'Bob.',
-                '\\x00', now()
+                '\\x00'
          from bob",
     )
     .execute(&pool)

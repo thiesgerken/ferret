@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "update documents set seen_at = now(), api_key_id = $2 where id = $1",
+  "query": "update documents set api_key_id = $2 where id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "ac8dc408d180f5f64857c52b2987d36cea3e7fdd97710e681233407e5e29abe3"
+  "hash": "598f3d6db3b324f974289957d67567586df57005b16f7449ce703b9e03342df1"
 }

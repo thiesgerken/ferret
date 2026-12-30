@@ -4,7 +4,7 @@ Use HTTP ingestion for data without a built-in plugin. Your program reads an ori
 
 ## Choose identity and ownership first
 
-Documents are identified by `(user, source, external_id)`. Use a stable origin id, not a title or current position. Source paths are hierarchical namespaces: `notes/work` is below `notes`, but `notes-other` is not. One ingester should own each root it sweeps. Do not overlap concurrent reconciliations or share a sweep root between independent producers: `seen_at` records observations globally, not membership in one particular sync.
+Documents are identified by `(user, source, external_id)`. Use a stable origin id, not a title or current position. Source paths are hierarchical namespaces: `notes/work` is below `notes`, but `notes-other` is not. One ingester should own each root it sweeps. Do not overlap concurrent reconciliations or share a sweep root between independent producers: a sighting records when a document was last reported by anyone, not membership in one particular sync.
 
 In **Settings → API keys**, create a key with `ingest:write` and only the roots it needs. Add `search:read` only if your script must verify reads. Save the returned secret at creation; it cannot be retrieved later. The key belongs to your signed-in user. Connection-owned roots reject API-key writes.
 
@@ -64,7 +64,7 @@ curl --fail-with-body -sS -X POST "$FERRET_URL/api/syncs/$sync_id/commit" \
   -H "Authorization: Bearer $FERRET_KEY"
 ```
 
-`seen` counts only existing ids; it does not create missing documents. A put after sync start also counts as seen, even when unchanged. The commit deletes documents in the root and descendants whose `seen_at` predates sync start, and returns `{"deleted":N}`. A second commit is a conflict. The sync belongs to the user and authorized source, not exclusively to the creating key.
+`seen` counts only existing ids; it does not create missing documents. A put after sync start also counts as seen, even when unchanged. The commit deletes documents in the root and descendants whose sighting (last put or `seen`) predates sync start, and returns `{"deleted":N}`. A second commit is a conflict. The sync belongs to the user and authorized source, not exclusively to the creating key.
 
 To rebuild only one thread, pass `"thread":"<origin-thread-id>"` at start. The sync then covers that exact source and thread: seen ids from other threads are ignored, and commit leaves sibling threads and descendant sources alone.
 

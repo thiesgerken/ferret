@@ -102,6 +102,11 @@ writes and adds disk/WAL work; allow an upgrade window for a large corpus. It re
 re-ingestion or manual backfill. These indexes help selective user counts, not broad all-user
 backlog scans; short-lived shared snapshots reduce how often those scans execute.
 
+The sightings migration moves `documents.seen_at` into the new table `document_sightings`. It copies
+one narrow row per document while holding an exclusive lock on `documents`. Server replicas still
+running the previous version fail puts and syncs from then on, until they are replaced; rolling the
+server back needs the pre-upgrade backup. No re-ingestion is needed.
+
 ```sh
 helm upgrade ferret ./charts/ferret -n ferret -f deployment-values.yaml
 kubectl -n ferret rollout status deployment/ferret-server
