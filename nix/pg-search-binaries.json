@@ -1,13 +1,13 @@
 {
-  "version": "0.28.0",
+  "version": "0.28.5",
   "platforms": {
     "aarch64-linux": {
-      "asset": "postgresql-18-pg-search_0.28.0-1PARADEDB-bookworm_arm64.deb",
-      "hash": "sha256-hhxe8Rj6Jl4w9DqF20n1mpn1uwFnTjE4A9BZ3/QxbkU="
+      "asset": "postgresql-18-pg-search_0.28.5-1PARADEDB-bookworm_arm64.deb",
+      "hash": "sha256-OdXA1t7VJGbQeD2OcQZViQZl3RbsJr1hS7U5uaB5XuM="
     },
     "x86_64-linux": {
-      "asset": "postgresql-18-pg-search_0.28.0-1PARADEDB-bookworm_amd64.deb",
-      "hash": "sha256-QpH4tVK4caufi7UrlhKsoGtosqJAioFxlK4ZkREYKjk="
+      "asset": "postgresql-18-pg-search_0.28.5-1PARADEDB-bookworm_amd64.deb",
+      "hash": "sha256-3D+2w6FcHQCnoPcW/NZ7/Al3gHLsIxWgRa/m7X4a2f0="
     }
   }
 }

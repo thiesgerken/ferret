@@ -19,7 +19,7 @@ if [[ $(uname) == Darwin ]]; then
   exec docker run --rm --name "$container" -p "127.0.0.1:$port:5432" \
     --volume "$container:/var/lib/postgresql" \
     --env=POSTGRES_USER=ferret --env=POSTGRES_DB=ferret --env=POSTGRES_HOST_AUTH_METHOD=trust \
-    paradedb/paradedb:v0.28.0-pg18@sha256:1dd713d6ea329e63ff60cff28c910162909aa59b4fc233b074bfeabd850fbf4c \
+    paradedb/paradedb:v0.28.5-pg18@sha256:9e85565ec4e7f6cf1906c66da0a5e6c99cc66df32f821a9fe6615684b269e17d \
     postgres "${settings[@]}"
 fi
 
