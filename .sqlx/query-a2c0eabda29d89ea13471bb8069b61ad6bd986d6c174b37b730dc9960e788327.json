@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "update document_sightings s set seen_at = now()\n         from documents d\n         where d.id = s.document_id\n           and d.user_id = $1 and d.source = $2 and d.external_id = $3\n           and d.content_hash = $4 and d.api_key_id is not distinct from $5\n         returning s.document_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "document_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "document_sightings",
+            "name": "document_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bytea",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a2c0eabda29d89ea13471bb8069b61ad6bd986d6c174b37b730dc9960e788327"
+}

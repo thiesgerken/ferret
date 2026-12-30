@@ -1,7 +1,8 @@
 use crate::common;
 
-use common::{document, start_server};
-use ferret_api::Client;
+use crate::writers::notes_connection;
+use common::{document, eventually, start_server};
+use ferret_api::{Client, PutResponse};
 use reqwest::StatusCode;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -33,6 +34,8 @@ async fn a_commit_sweeps_what_was_neither_put_nor_seen_below_the_source(pool: Pg
     let api = server.admin_api().await;
     for (source, id) in [
         ("paperless", "kept-by-put"),
+        ("paperless", "kept-by-change"),
+        ("paperless", "kept-by-other-writer"),
         ("paperless", "kept-by-seen"),
         ("paperless", "gone"),
         ("paperless/inbox", "gone-below"),
@@ -45,6 +48,16 @@ async fn a_commit_sweeps_what_was_neither_put_nor_seen_below_the_source(pool: Pg
     let sync = api.start_sync("paperless").await.unwrap().sync_id;
     // A no-op PUT counts as seen, just like `seen`.
     put(&api, "paperless", "kept-by-put").await;
+    api.put_document(&document("paperless", "kept-by-change", "Another text."))
+        .await
+        .unwrap();
+    let other_key = server.create_api_key(&["INGEST_WRITE"], None).await;
+    put(
+        &server.api_with_key(&other_key),
+        "paperless",
+        "kept-by-other-writer",
+    )
+    .await;
     let seen = api
         .sync_seen(sync, "paperless", &["kept-by-seen", "never-existed"])
         .await
@@ -58,6 +71,8 @@ async fn a_commit_sweeps_what_was_neither_put_nor_seen_below_the_source(pool: Pg
         [
             "notes/outside",
             "paperless-old/outside",
+            "paperless/kept-by-change",
+            "paperless/kept-by-other-writer",
             "paperless/kept-by-put",
             "paperless/kept-by-seen",
         ]
@@ -158,12 +173,16 @@ async fn a_sweep_leaves_other_users_documents_alone(pool: PgPool) {
              insert into users (id, username, password_hash, created_at, password_changed_at)
              values (uuidv7(), 'bob', 'unused', now(), now())
              returning id
+         ), document as (
+             insert into documents (id, user_id, source, external_id, content_type, authors,
+                                    created_at, modified_at, meta, text, content_hash)
+             select uuidv7(), id, 'paperless', 'bobs', 'plain', '{}', now(), now(), '{}', 'Bob.',
+                    '\\x00'
+             from bob
+             returning id
          )
-         insert into documents (id, user_id, source, external_id, content_type, authors,
-                                created_at, modified_at, meta, text, content_hash, seen_at)
-         select uuidv7(), id, 'paperless', 'bobs', 'plain', '{}', now(), now(), '{}', 'Bob.',
-                '\\x00', now() - interval '1 day'
-         from bob",
+         insert into document_sightings (document_id, seen_at)
+         select id, now() - interval '1 day' from document",
     )
     .execute(&pool)
     .await
@@ -220,4 +239,109 @@ async fn thread_sync_sweeps_only_its_exact_source_and_thread(pool: PgPool) {
             "chats/unthreaded"
         ]
     );
+}
+
+/// The physical versions of all document rows. `xmax` changes even when a row is only locked.
+async fn row_versions(pool: &PgPool) -> Vec<(String, String, String)> {
+    sqlx::query_as("select ctid::text, xmin::text, xmax::text from documents order by id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sync_without_changes_leaves_the_document_rows_untouched(pool: PgPool) {
+    let server = start_server(pool.clone()).await;
+    // A plugin run writes without an API key.
+    for (api, source) in [
+        (server.admin_api().await, "paperless"),
+        (notes_connection(&server, "notes").await, "notes"),
+    ] {
+        put(&api, source, "a").await;
+        put(&api, source, "b").await;
+        let before = row_versions(&pool).await;
+
+        let by_puts = api.start_sync(source).await.unwrap().sync_id;
+        put(&api, source, "a").await;
+        put(&api, source, "b").await;
+        assert_eq!(api.commit_sync(by_puts).await.unwrap().deleted, 0);
+        assert_eq!(row_versions(&pool).await, before, "puts to {source}");
+
+        let by_seen = api.start_sync(source).await.unwrap().sync_id;
+        let seen = api.sync_seen(by_seen, source, &["a", "b"]).await.unwrap();
+        assert_eq!(seen.seen, 2);
+        assert_eq!(api.commit_sync(by_seen).await.unwrap().deleted, 0);
+        assert_eq!(row_versions(&pool).await, before, "seen in {source}");
+    }
+}
+
+/// Waits until a request of the server is blocked by a lock the test holds.
+async fn a_blocked_request(pool: &PgPool) {
+    eventually("a request waiting for a lock", async || {
+        sqlx::query_scalar::<_, bool>(
+            "select exists (select 1 from pg_stat_activity
+                            where datname = current_database() and wait_event_type = 'Lock')",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        .then_some(())
+    })
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_sweep_spares_a_document_a_concurrent_put_reports(pool: PgPool) {
+    let server = start_server(pool.clone()).await;
+    let api = server.admin_api().await;
+    put(&api, "paperless", "a").await;
+
+    // What the transaction of a put holds before it refreshes the sighting: nothing if the
+    // document is unchanged, the document's row if it changed.
+    for changed in [false, true] {
+        let sync = api.start_sync("paperless").await.unwrap().sync_id;
+        let mut put = pool.begin().await.unwrap();
+        let sight = "update document_sightings set seen_at = now()";
+        if changed {
+            sqlx::query("select 1 from documents for update")
+                .execute(&mut *put)
+                .await
+                .unwrap();
+        } else {
+            sqlx::query(sight).execute(&mut *put).await.unwrap();
+        }
+        let (committed, ()) = tokio::join!(api.commit_sync(sync), async {
+            a_blocked_request(&pool).await;
+            if changed {
+                sqlx::query(sight).execute(&mut *put).await.unwrap();
+            }
+            put.commit().await.unwrap();
+        });
+        assert_eq!(committed.unwrap().deleted, 0, "changed: {changed}");
+    }
+    assert_eq!(stored(&pool).await, ["paperless/a"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_put_waiting_for_the_sweep_of_its_document_creates_it_again(pool: PgPool) {
+    let server = start_server(pool.clone()).await;
+    let api = server.admin_api().await;
+    let note = document("paperless", "a", "Some text.");
+    let swept = api.put_document(&note).await.unwrap().id().unwrap();
+
+    let mut sweep = pool.begin().await.unwrap();
+    sqlx::query("delete from documents")
+        .execute(&mut *sweep)
+        .await
+        .unwrap();
+    let (response, ()) = tokio::join!(api.put_document(&note), async {
+        a_blocked_request(&pool).await;
+        sweep.commit().await.unwrap();
+    });
+
+    let response = response.unwrap();
+    let id = response.id().unwrap();
+    assert_eq!(response, PutResponse::Created { id });
+    assert_ne!(id, swept);
+    assert_eq!(stored(&pool).await, ["paperless/a"]);
 }

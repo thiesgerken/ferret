@@ -18,7 +18,7 @@ A plugin is code in a worker, not code dynamically loaded into the server. Regis
 
 The WhatsApp plugin requires an explicit nonsecret `expected_store_id` in its ordinary connection configuration and checks it before ingestion. The pin survives disposable cursor resets through existing config storage; it needs no plugin-specific server state or API. See the [WhatsApp setup guide](whatsapp.md#connection-configuration).
 
-Large metadata inventories belong in server-owned Postgres, not cursor JSON or worker-local files. The [files plugin](files.md#inventory-recovery-and-diagnostics) uses bounded run-token inventory endpoints with per-run staged generations. Only successful finish publishes a reusable generation. Empty working state and settings changes must invalidate reuse even when bulk inventory still exists.
+Large metadata inventories belong in server-owned Postgres, not cursor JSON or worker-local files. The [files plugin](files.md#inventory-recovery-and-diagnostics) uses bounded run-token inventory endpoints with per-run staged generations. Only successful finish publishes a reusable generation. Empty working state and settings changes must invalidate reuse even when bulk inventory still exists. A reusable generation can still miss entries, because a database crash empties the inventory: treat a missing entry as changed, never as deleted at the origin.
 
 ## A complete minimal plugin
 

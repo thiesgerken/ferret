@@ -102,6 +102,11 @@ writes and adds disk/WAL work; allow an upgrade window for a large corpus. It re
 re-ingestion or manual backfill. These indexes help selective user counts, not broad all-user
 backlog scans; short-lived shared snapshots reduce how often those scans execute.
 
+The sightings migration moves `documents.seen_at` into the new table `document_sightings`. It copies
+one narrow row per document while holding an exclusive lock on `documents`. Server replicas still
+running the previous version fail puts and syncs from then on, until they are replaced; rolling the
+server back needs the pre-upgrade backup. No re-ingestion is needed.
+
 ```sh
 helm upgrade ferret ./charts/ferret -n ferret -f deployment-values.yaml
 kubectl -n ferret rollout status deployment/ferret-server
@@ -119,6 +124,8 @@ Back up:
 - The full Postgres database, including users, sessions, keys, connection credentials/cursors/runs, documents/chunks/vectors/cache, exclusions and judgments. Search results are not an export or backup.
 - Deployment values/server configuration and exact application/database image versions.
 - The required runtime secrets through your secret manager, particularly **config-key in a separately protected backup**. A database dump without it cannot recover stored origin credentials.
+
+The files plugin's inventory (`plugin_inventory`) is an unlogged table: it is empty after a database crash, a failover to a replica or a physical restore. Nothing needs repair. The next run of each files connection reads all of its selected files once and rebuilds it. No document is lost and unchanged ones are not embedded again.
 
 Use your infrastructure's database-consistent backups/PITR or snapshots with proper Postgres coordination. A raw copy of a mounted live data directory is not a safe backup. The chart creates no backup schedule and documents storage snapshots as a cluster responsibility. With `postgres.external`, backups, retention and recovery belong to the external database operator, not the Ferret chart.
 

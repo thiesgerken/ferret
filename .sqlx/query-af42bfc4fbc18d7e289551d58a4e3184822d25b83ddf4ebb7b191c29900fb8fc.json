@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "insert into document_sightings (document_id, seen_at) values ($1, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "af42bfc4fbc18d7e289551d58a4e3184822d25b83ddf4ebb7b191c29900fb8fc"
+}

@@ -355,12 +355,16 @@ async fn a_knowledge_repository_lands_in_five_sources_and_follows_its_changes(po
         ("carapace/sessions", "s-talos"),
     ] {
         sqlx::query(
-            "insert into documents
-                 (id, user_id, source, external_id, content_type, authors, created_at, modified_at,
-                  meta, text, content_hash, seen_at)
-             select gen_random_uuid(), user_id, $1, $2, 'plain', '{}', now(), now(),
-                    '{}', 'stale', '\\x00', now()
-             from connections",
+            "with stale as (
+                 insert into documents
+                     (id, user_id, source, external_id, content_type, authors, created_at,
+                      modified_at, meta, text, content_hash)
+                 select gen_random_uuid(), user_id, $1, $2, 'plain', '{}', now(), now(),
+                        '{}', 'stale', '\\x00'
+                 from connections
+                 returning id
+             )
+             insert into document_sightings (document_id, seen_at) select id, now() from stale",
         )
         .bind(source)
         .bind(external_id)
