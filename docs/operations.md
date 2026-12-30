@@ -120,6 +120,8 @@ Back up:
 - Deployment values/server configuration and exact application/database image versions.
 - The required runtime secrets through your secret manager, particularly **config-key in a separately protected backup**. A database dump without it cannot recover stored origin credentials.
 
+The files plugin's inventory (`plugin_inventory`) is an unlogged table: it is empty after a database crash, a failover to a replica or a physical restore. Nothing needs repair. The next run of each files connection reads all of its selected files once and rebuilds it. No document is lost and unchanged ones are not embedded again.
+
 Use your infrastructure's database-consistent backups/PITR or snapshots with proper Postgres coordination. A raw copy of a mounted live data directory is not a safe backup. The chart creates no backup schedule and documents storage snapshots as a cluster responsibility. With `postgres.external`, backups, retention and recovery belong to the external database operator, not the Ferret chart.
 
 For a logical backup of a Compose deployment, use the matching database container tools and a protected backup path:

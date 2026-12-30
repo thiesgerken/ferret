@@ -1,6 +1,6 @@
 use crate::common;
 
-use common::{TestServer, start_server};
+use common::{TestServer, document, start_server};
 use ferret_api::{
     InventoryEntry,
     internal::{
@@ -286,6 +286,51 @@ async fn a_lost_partial_generation_cannot_suppress_reconciliation(pool: PgPool) 
         401
     );
     finish(&server, &retry, true).await;
+}
+
+/// What a crash, a failover or a physical restore does to the unlogged table.
+#[sqlx::test(migrations = false)]
+async fn losing_the_inventory_costs_a_reread_but_no_document(pool: PgPool) {
+    let server = start_server(pool.clone()).await;
+    let persistence: String = sqlx::query_scalar(
+        "select relpersistence::text from pg_class where oid = 'plugin_inventory'::regclass",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(persistence, "u");
+    let (connection_id, worker) = connection(&server, "files/emptied").await;
+    let run = claim(&server, worker).await;
+    let api = server.api_with_key(&run.token);
+    let sync = api.start_sync("files/emptied").await.unwrap().sync_id;
+    api.put_document(&document("files/emptied", "file:a", "Some text."))
+        .await
+        .unwrap();
+    api.inventory_stage(&[entry("file:a", "first")])
+        .await
+        .unwrap();
+
+    sqlx::query("truncate plugin_inventory")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(api.commit_sync(sync).await.unwrap().deleted, 0);
+    finish(&server, &run, true).await;
+    due(&pool, connection_id).await;
+    let next = claim(&server, worker).await;
+
+    assert_eq!(next.state["inventory_generation"], run.run_id.to_string());
+    let found = server
+        .api_with_key(&next.token)
+        .inventory_lookup(run.run_id, vec!["file:a".into()])
+        .await
+        .unwrap();
+    assert!(found.is_empty());
+    let documents: i64 = sqlx::query_scalar("select count(*) from documents")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(documents, 1);
 }
 
 #[sqlx::test(migrations = false)]

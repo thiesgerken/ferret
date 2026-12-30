@@ -47,7 +47,8 @@ Creation makes a connection due. A registered worker claims it, receives the pre
 The files plugin stages metadata fingerprints in bounded HTTP batches in a server-owned inventory.
 Its cursor references only a successful generation and settings fingerprint. Failed/lost runs and
 remembered-exclusion resets invalidate reuse; the next worker fully reconciles even if older
-inventory rows still exist. Read-only filesystem mounts belong only to workers, consistently across
+inventory rows still exist. The table is unlogged, because losing it only costs reading the files
+again. Read-only filesystem mounts belong only to workers, consistently across
 replicas. See [mounted files](plugins/files.md) for availability checks and operational limits.
 
 ## Boundaries and failure domains
