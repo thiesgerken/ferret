@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.44.0 (2026-12-31)
+
+### ✨ Introduce new features
+
+- feat(server): update the pg_search extension at startup
+
+### ⬆️ Upgrade dependencies
+
+- chore: upgrade pg_search to 0.28.5
+- chore: upgrade Rust crate rust-stemmers to 2.0.0
+
 ## v0.43.5 (2026-12-30)
 
 ### ⬆️ Upgrade dependencies
