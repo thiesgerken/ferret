@@ -50,7 +50,7 @@ subtle = "2"
 tempfile = "3"
 text-splitter = { version = "0.33", features = ["markdown"] }
 percent-encoding = "2"
-rust-stemmers = "1.2"
+rust-stemmers = "2.0"
 rustls-platform-verifier = "0.7"
 rustix = { version = "1", features = ["fs"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
