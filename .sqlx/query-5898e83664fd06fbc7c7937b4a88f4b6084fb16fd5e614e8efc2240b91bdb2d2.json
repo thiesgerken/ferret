@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "select installed_version as \"installed!\", default_version as \"available!\"\n           from pg_available_extensions\n           where name = 'pg_search' and installed_version <> default_version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "installed!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pg_available_extensions",
+            "name": "installed_version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "available!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pg_available_extensions",
+            "name": "default_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "5898e83664fd06fbc7c7937b4a88f4b6084fb16fd5e614e8efc2240b91bdb2d2"
+}

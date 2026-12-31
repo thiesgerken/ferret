@@ -142,7 +142,7 @@ Frontend updates need no Nix follow-up: the Nix build reads `frontend/package-lo
 python3 scripts/update-pg-search-pins.py
 ```
 
-The refresh is manual on Renovate PRs, so `pg_search` updates are not auto-merged.
+The refresh is manual on Renovate PRs, so `pg_search` updates are not auto-merged. An existing database follows the new binaries when the server [updates the extension](operations.md#update-pg_search) at startup.
 
 [CI](../.github/workflows/ci.yml) calls [Nix verification](../.github/workflows/nix-verify.yml). Workflows read the public [`thiesgerken` Cachix cache](https://thiesgerken.cachix.org) and skip outputs already in it. Release runs and same-repository PRs push to it; fork PRs get no secrets and only read it. A same-repository PR could poison the cache, but whoever can push a branch can push `main` today too (one collaborator plus Renovate's GitHub App for its `renovate/*` branches, no protection on `main`), so this grants nothing new. Revisit it once anyone else gets push access or `main` requires reviews. The flake offers the cache to local builds through `nixConfig` (accept it when Nix asks; it takes effect for trusted users). It holds only x86_64-linux outputs. [PR previews](../.github/workflows/publish-pr.yml) publish verified x64 images and charts only for PRs against `main`; [releases](../.github/workflows/release.yml) verify the release commit before publishing.
 

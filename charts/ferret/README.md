@@ -40,7 +40,7 @@ the chart refuses to render without one. The quickest start is the bundled TEI:
 
 ```bash
 helm install ferret ./charts/ferret --namespace ferret --create-namespace \
-  --set ingress.hostname=ferret.example.com --set postgres.image.tag=v0.28.0-pg18 \
+  --set ingress.hostname=ferret.example.com --set postgres.image.tag=v0.28.5-pg18 \
   --set bundledTei.enabled=true --set 'embedding.models[0].bundledTei=true'
 ```
 
@@ -106,12 +106,17 @@ The presence of `external` disables the bundled PVC, Deployment and Service. All
 ### Database requirements
 
 The database must provide ParadeDB **`pg_search` 0.28.x**, the release ferret is tested against
-(currently 0.28.0, as in `docker-compose.yml`), and **pgvector** (`vector`). Plain AWS RDS and Google Cloud SQL do
+(currently 0.28.5, as in `docker-compose.yml`), and **pgvector** (`vector`). Plain AWS RDS and Google Cloud SQL do
 not offer `pg_search` and cannot serve as Ferret's database.
 
 Use a database owned by the Ferret user. If that user is not a superuser, an administrator must
 create `pg_search` and `vector` in that database before the server starts. Migrations use
 `CREATE EXTENSION IF NOT EXISTS`, so they skip extensions already installed.
+
+After a change to newer `pg_search` binaries, the extension in the database has to be updated too.
+The server does it at startup if its user may. Otherwise it logs a warning and keeps running with
+the installed version until an administrator runs `ALTER EXTENSION pg_search UPDATE;` in that
+database. See [operations](../../docs/operations.md#update-pg_search).
 
 The reference setup is **CloudNativePG with a ParadeDB image**. See
 [ParadeDB's CloudNativePG chart](https://paradedb.github.io/charts/) for the operator/image setup.

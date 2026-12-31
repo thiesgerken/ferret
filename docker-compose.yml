@@ -59,7 +59,7 @@ services:
       - ./docker/traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
 
   paradedb:
-    image: paradedb/paradedb:v0.28.0-pg18@sha256:1dd713d6ea329e63ff60cff28c910162909aa59b4fc233b074bfeabd850fbf4c
+    image: paradedb/paradedb:v0.28.5-pg18@sha256:9e85565ec4e7f6cf1906c66da0a5e6c99cc66df32f821a9fe6615684b269e17d
     restart: unless-stopped
     environment:
       POSTGRES_DB: ferret

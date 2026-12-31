@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "alter extension pg_search update",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "58ba4bdee2a2b6c903edae770cce5066602e6af1c075b5bc4a71addb5d417c03"
+}

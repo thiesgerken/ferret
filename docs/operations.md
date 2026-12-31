@@ -117,6 +117,23 @@ An application image rollback does not reverse database schema changes. Plan rol
 
 Secret changes need distinct procedures: session-secret invalidates sessions/run signatures; worker-secret must match server/workers; changing config-key without re-encryption makes stored credentials unreadable; changing the Postgres Secret does not change the initialized database password. There is no automatic cross-secret rotation workflow.
 
+### Update pg_search
+
+A newer ParadeDB image brings newer `pg_search` binaries, but each database keeps the extension's
+SQL objects until someone updates them. The server does that whenever it starts and logs
+`updated the pg_search extension`. If the database changes its image while the server keeps
+running, restart the server afterwards. Back up first: once the extension is updated, the older
+image no longer works with that database, and the server refuses to start on it with
+`no update path from version`.
+
+Only the extension's owner may update it, and since its functions are written in C, that takes a
+superuser. If Ferret's database user is not allowed to, the server logs a warning with both
+versions and starts with the installed one. An administrator then updates it in Ferret's database:
+
+```sql
+alter extension pg_search update;
+```
+
 ## Backups and restore responsibilities
 
 Back up:
