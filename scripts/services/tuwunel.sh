@@ -35,4 +35,4 @@ docker rm -f "$container" >/dev/null 2>&1 || true
 exec docker run --rm --name "$container" -p "127.0.0.1:$port:8008" \
   "${settings[@]/#/--env=}" --env=TUWUNEL_DATABASE_PATH=/tmp/tuwunel \
   --env=TUWUNEL_ADDRESS=0.0.0.0 --env=TUWUNEL_PORT=8008 \
-  ghcr.io/matrix-construct/tuwunel:v2.1.1@sha256:9f6c4e472b63fb0be4c81ad346c32cd596adc9a4370e7b455a7d4c481d869c42
+  ghcr.io/matrix-construct/tuwunel:v2.1.2@sha256:8f2d3608f4eed82cdf988da8cf1e9200a23f12267a92171c11014d47183d4dcf
